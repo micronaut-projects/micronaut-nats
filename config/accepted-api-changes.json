@@ -296,5 +296,13 @@
   "type": "io.micronaut.nats.connect.$SingleNatsConnectionFactoryConfig$Definition$Reference",
   "member": "Implemented interface io.micronaut.inject.BeanDefinitionReference",
   "reason": "Provide nats configurations in a generic way"
+},{
+  "type": "io.micronaut.nats.jetstream.$JetStreamFactory$JetStreamManagement0$Definition",
+  "member": "Method io.micronaut.nats.jetstream.$JetStreamFactory$JetStreamManagement0$Definition.instantiate(io.micronaut.context.BeanResolutionContext,io.micronaut.context.BeanContext)",
+  "reason": "Generated bean definition: the JetStream beans receive their connection as a parameter, so the definition instantiates with arguments"
+},{
+  "type": "io.micronaut.nats.jetstream.$JetStreamFactory$JetStream1$Definition",
+  "member": "Method io.micronaut.nats.jetstream.$JetStreamFactory$JetStream1$Definition.instantiate(io.micronaut.context.BeanResolutionContext,io.micronaut.context.BeanContext)",
+  "reason": "Generated bean definition: the JetStream beans receive their connection as a parameter, so the definition instantiates with arguments"
 }
 ]
