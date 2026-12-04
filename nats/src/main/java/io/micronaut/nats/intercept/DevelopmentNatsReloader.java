@@ -168,8 +168,27 @@ final class DevelopmentNatsReloader {
             restartConsumers(true, List.of(), "a reload retired a classloader");
             return;
         }
-        boolean registries = false;
         List<String> listeners = new ArrayList<>();
+        boolean classesTouchRegistries = collectChangedClasses(change, listeners);
+        boolean definitionsTouchRegistries = collectChangedDefinitions(change, listeners);
+        boolean registries = classesTouchRegistries || definitionsTouchRegistries;
+        // a change that touches none of these needs nothing: a module that recreated a bean a consumer advice
+        // received, such as a JSON mapper, destroyed the advice with it, and the context created it again and
+        // restarted it
+        if (registries || !listeners.isEmpty()) {
+            restartConsumers(registries, listeners, registries ? "a serializer, a binder or a NATS client changed" : listeners + " changed");
+        }
+    }
+
+    /**
+     * Adds the changed classes that are listeners, as the new classloader defines them.
+     *
+     * @param change The change
+     * @param listeners The listener classes, added to
+     * @return Whether a changed class is one the registries are built from, or a client
+     */
+    private static boolean collectChangedClasses(ClassChangeEvent change, List<String> listeners) {
+        boolean registries = false;
         for (ClassChange classChange : change.changes()) {
             String className = classChange.className();
             Class<?> type = load(className, change.newLoader());
@@ -180,7 +199,19 @@ final class DevelopmentNatsReloader {
                 registries = true;
             }
         }
-        // what the beans were as the context was compiled: a change applied in place leaves the definitions as they were
+        return registries;
+    }
+
+    /**
+     * Adds the listeners among the definitions the change touches, as the beans were when the context was compiled: a
+     * change applied in place leaves the definitions as they were.
+     *
+     * @param change The change
+     * @param listeners The listener classes, added to
+     * @return Whether a definition the change touches is one the registries are built from, or a client
+     */
+    private boolean collectChangedDefinitions(ClassChangeEvent change, List<String> listeners) {
+        boolean registries = false;
         for (BeanDefinition<?> definition : changedDefinitions(change)) {
             String beanType = definition.getBeanType().getName();
             if (declares(definition, LISTENER_STEREOTYPES) && !listeners.contains(beanType)) {
@@ -190,12 +221,7 @@ final class DevelopmentNatsReloader {
                 registries = true;
             }
         }
-        // a change that touches none of these needs nothing: a module that recreated a bean a consumer advice
-        // received, such as a JSON mapper, destroyed the advice with it, and the context created it again and
-        // restarted it
-        if (registries || !listeners.isEmpty()) {
-            restartConsumers(registries, listeners, registries ? "a serializer, a binder or a NATS client changed" : listeners + " changed");
-        }
+        return registries;
     }
 
     private static Class<?> load(String className, ClassLoader loader) {
@@ -339,25 +365,12 @@ final class DevelopmentNatsReloader {
         // it finds then; the advices go last, recreated already, and so skipped, when a registry they received was
         List<Object> beans = new ArrayList<>();
         if (!listeners.isEmpty()) {
-            Set<String> names = new HashSet<>(listeners);
-            for (BeanRegistration<?> registration : beanContext.getActiveBeanRegistrations(LISTENERS)) {
-                if (names.contains(registration.getBeanDefinition().getBeanType().getName())) {
-                    add(beans, registration.bean());
-                }
-            }
+            addListenerBeans(beans, listeners);
         }
         if (registries) {
-            for (Class<?> type : REGISTRIES) {
-                for (BeanRegistration<?> registration : beanContext.getActiveBeanRegistrations(type)) {
-                    add(beans, registration.bean());
-                }
-            }
+            addActiveBeans(beans, REGISTRIES);
         }
-        for (Class<?> type : PROCESSORS) {
-            for (BeanRegistration<?> registration : beanContext.getActiveBeanRegistrations(type)) {
-                add(beans, registration.bean());
-            }
-        }
+        addActiveBeans(beans, PROCESSORS);
         if (beans.isEmpty()) {
             return;
         }
@@ -366,6 +379,35 @@ final class DevelopmentNatsReloader {
             // false for a bean destroyed with one recreated before it, and for all of them in a context that does
             // not track bean dependencies: they are kept, and the consumers keep running until a restart
             context.recreate(bean);
+        }
+    }
+
+    /**
+     * Takes the listener beans of the changed listener classes.
+     *
+     * @param beans The beans to recreate, added to
+     * @param listeners The listener classes that changed
+     */
+    private void addListenerBeans(List<Object> beans, List<String> listeners) {
+        Set<String> names = new HashSet<>(listeners);
+        for (BeanRegistration<?> registration : beanContext.getActiveBeanRegistrations(LISTENERS)) {
+            if (names.contains(registration.getBeanDefinition().getBeanType().getName())) {
+                add(beans, registration.bean());
+            }
+        }
+    }
+
+    /**
+     * Takes the active beans of each of the types, in order.
+     *
+     * @param beans The beans to recreate, added to
+     * @param types The types
+     */
+    private void addActiveBeans(List<Object> beans, List<Class<?>> types) {
+        for (Class<?> type : types) {
+            for (BeanRegistration<?> registration : beanContext.getActiveBeanRegistrations(type)) {
+                add(beans, registration.bean());
+            }
         }
     }
 
