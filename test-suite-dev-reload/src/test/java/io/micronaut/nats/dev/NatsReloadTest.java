@@ -279,16 +279,29 @@ class NatsReloadTest {
         return monitor("subsz", "num_subscriptions");
     }
 
+    /**
+     * Reads a count from the monitoring endpoint of the server, failing the test when it cannot: a count that is not
+     * read would compare equal to another that is not, and hide a leak.
+     */
     private static int monitor(String endpoint, String field) {
+        URI uri = URI.create("http://" + nats.getHost() + ":" + nats.getMappedPort(MONITOR_PORT) + "/" + endpoint);
+        HttpResponse<String> response;
         try {
-            HttpResponse<String> response = HttpClient.newHttpClient().send(
-                HttpRequest.newBuilder(URI.create("http://" + nats.getHost() + ":" + nats.getMappedPort(MONITOR_PORT) + "/" + endpoint)).build(),
-                HttpResponse.BodyHandlers.ofString());
-            Matcher matcher = Pattern.compile('"' + field + "\"\\s*:\\s*(\\d+)").matcher(response.body());
-            return matcher.find() ? Integer.parseInt(matcher.group(1)) : -1;
+            response = HttpClient.newHttpClient().send(HttpRequest.newBuilder(uri).build(), HttpResponse.BodyHandlers.ofString());
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new AssertionError("Interrupted reading " + field + " from " + uri, e);
         } catch (Exception e) {
-            return -1;
+            throw new AssertionError("Cannot read " + field + " from " + uri + ": " + e, e);
         }
+        if (response.statusCode() != 200) {
+            throw new AssertionError("Cannot read " + field + " from " + uri + ": HTTP " + response.statusCode() + " " + response.body());
+        }
+        Matcher matcher = Pattern.compile('"' + field + "\"\\s*:\\s*(\\d+)").matcher(response.body());
+        if (!matcher.find()) {
+            throw new AssertionError("Cannot read " + field + " from " + uri + ": the response has no such count: " + response.body());
+        }
+        return Integer.parseInt(matcher.group(1));
     }
 
     private static long millisSince(long start) {
