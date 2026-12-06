@@ -20,6 +20,7 @@ import io.micronaut.context.condition.Condition;
 import io.micronaut.context.condition.ConditionContext;
 import io.micronaut.context.env.DevelopmentMode;
 import io.micronaut.context.event.BeanCreatedEventListener;
+import io.micronaut.context.event.BeanInitializedEventListener;
 import io.micronaut.core.annotation.Internal;
 import io.micronaut.core.annotation.Introspected;
 import io.micronaut.core.type.Argument;
@@ -31,9 +32,9 @@ import java.util.List;
 /**
  * Whether development mode retains the NATS connections across a restart. A connection is built from its
  * {@link NatsConnectionFactoryConfig}, and development mode releases a retained one only when the configuration under
- * {@code nats} changes. A {@link BeanCreatedEventListener} of that bean, or of any type it is assignable to,
- * {@code Object} and interfaces included, may give its options builder objects of the application, such as a
- * connection or error listener, which the connection would keep across the restart, with the classes of the stopped
+ * {@code nats} changes. A {@link BeanCreatedEventListener} or {@link BeanInitializedEventListener} of that bean, or of
+ * any type it is assignable to, {@code Object} and interfaces included, may give its options builder objects of the
+ * application, such as a connection or error listener, which the connection would keep across the restart, with the classes of the stopped
  * generation; a bean or factory method that replaces the configuration may do the same. The connections are then
  * built as outside development mode, and not retained.
  *
@@ -73,21 +74,37 @@ public final class RetainedConnectionCondition implements Condition {
                 return declaringType.getName() + " replaces the NATS connection configuration";
             }
         }
-        @SuppressWarnings("rawtypes")
-        Argument<BeanCreatedEventListener> listenerType = Argument.of(BeanCreatedEventListener.class);
-        for (@SuppressWarnings("rawtypes") BeanDefinition<BeanCreatedEventListener> listener : beanContext.getBeanDefinitions(listenerType)) {
+        String listener = listenerOf(beanContext, BeanCreatedEventListener.class);
+        return listener != null ? listener : listenerOf(beanContext, BeanInitializedEventListener.class);
+    }
+
+    /**
+     * A listener of the given kind that receives the configuration, if there is one.
+     *
+     * @param beanContext The context
+     * @param kind The kind of listener
+     * @return Why it keeps the connections from being retained, or {@code null}
+     */
+    private static @Nullable String listenerOf(BeanContext beanContext, Class<?> kind) {
+        Argument<?> listenerType = Argument.of(kind);
+        for (BeanDefinition<?> listener : beanContext.getBeanDefinitions(listenerType)) {
             // the context delivers a bean to the listeners of every type it is assignable to, Object and interfaces
             // included, and takes a listener without a type argument as a listener of Object; a bean only indexed
             // as a listener, without implementing it, receives nothing
-            if (!listener.isCandidateBean(listenerType)) {
+            if (!isCandidate(listener, listenerType)) {
                 continue;
             }
-            List<Argument<?>> typeArguments = listener.getTypeArguments(BeanCreatedEventListener.class);
+            List<Argument<?>> typeArguments = listener.getTypeArguments(kind);
             Class<?> target = typeArguments.isEmpty() ? Object.class : typeArguments.get(typeArguments.size() - 1).getType();
             if (target.isAssignableFrom(NatsConnectionFactoryConfig.class)) {
                 return listener.getBeanType().getName() + " may change the NATS connection configuration";
             }
         }
         return null;
+    }
+
+    @SuppressWarnings({"unchecked", "rawtypes"})
+    private static boolean isCandidate(BeanDefinition<?> listener, Argument<?> listenerType) {
+        return ((BeanDefinition) listener).isCandidateBean((Argument) listenerType);
     }
 }

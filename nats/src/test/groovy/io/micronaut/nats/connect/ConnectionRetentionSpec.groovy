@@ -21,6 +21,8 @@ import io.micronaut.context.annotation.Requires
 import io.micronaut.context.annotation.Retain
 import io.micronaut.context.event.BeanCreatedEvent
 import io.micronaut.context.event.BeanCreatedEventListener
+import io.micronaut.context.event.BeanInitializedEventListener
+import io.micronaut.context.event.BeanInitializingEvent
 import io.micronaut.context.event.ApplicationEventPublisher
 import io.micronaut.core.value.PropertyResolver
 import io.micronaut.inject.BeanDefinition
@@ -85,7 +87,7 @@ class ConnectionRetentionSpec extends Specification {
         context.close()
 
         where:
-        customiser << ['config', 'object', 'raw']
+        customiser << ['config', 'object', 'raw', 'initialized']
     }
 
     void "a listener of another type does not keep the connection from being retained"() {
@@ -145,6 +147,15 @@ class ConnectionRetentionSpec extends Specification {
     static class RawCustomiser implements BeanCreatedEventListener {
         @Override
         Object onCreated(BeanCreatedEvent event) {
+            return event.bean
+        }
+    }
+
+    @Singleton
+    @Requires(property = 'spec.customiser', value = 'initialized')
+    static class InitializedCustomiser implements BeanInitializedEventListener<NatsConnectionFactoryConfig> {
+        @Override
+        NatsConnectionFactoryConfig onInitialized(BeanInitializingEvent<NatsConnectionFactoryConfig> event) {
             return event.bean
         }
     }
