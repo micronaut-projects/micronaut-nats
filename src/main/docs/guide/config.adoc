@@ -102,3 +102,29 @@ nats:
 include::{includedir}configurationProperties/io.nats.client.Options$Builder.adoc[]
 
 NOTE: Options which require objects at runtime (for example executors, listeners or handlers) can only be set through a link:{apimicronaut}context/event/BeanCreatedEventListener.html[BeanCreatedEventListener] for the `io.micronaut.nats.connect.NatsConnectionFactoryConfig`, using `getBuilder()`.
+
+== Development mode
+
+In development mode, a restart of the application keeps each NATS connection open and hands it to the next application context, until the configuration under `nats` or `micronaut.executors.consumer` changes, which closes it and connects again. The `JetStream` and `JetStreamManagement` beans are created again by each context, over the connection it was handed.
+
+As the stopped context closes, the consumers of the `@NatsListener` and `@JetStreamListener` beans are closed automatically: their dispatchers are closed and their push subscriptions unsubscribed, so the retained connection delivers nothing more to the listeners of the stopped context, and the next context subscribes again.
+
+A subscription created through `ConsumerRegistry.newSubscription` is not tracked: it belongs to the bean that created it, and stays alive on the retained connection unless that bean unsubscribes when it is destroyed, for example in a `@PreDestroy` method.
+
+[source,java]
+----
+@Singleton
+public class Orders {
+
+    private final Subscription subscription;
+
+    public Orders(ConsumerRegistry consumerRegistry) {
+        this.subscription = consumerRegistry.newSubscription("orders", null);
+    }
+
+    @PreDestroy
+    void close() {
+        subscription.unsubscribe(); // otherwise it stays on the retained connection
+    }
+}
+----
