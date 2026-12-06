@@ -116,6 +116,42 @@ class NatsReloadTest {
         }
         """;
 
+    /**
+     * An application listener that gives the connection a callback of the application: the connection must then not be
+     * retained, or it would keep the callback, and its class, of the stopped generation.
+     */
+    private static final String CUSTOMIZER = """
+        package example;
+
+        import io.micronaut.context.event.BeanCreatedEvent;
+        import io.micronaut.context.event.BeanCreatedEventListener;
+        import io.micronaut.nats.connect.NatsConnectionFactoryConfig;
+        import io.nats.client.Connection;
+        import io.nats.client.ConnectionListener;
+        import jakarta.inject.Singleton;
+
+        @Singleton
+        public class Customizer implements BeanCreatedEventListener<NatsConnectionFactoryConfig> {
+            @Override
+            public NatsConnectionFactoryConfig onCreated(BeanCreatedEvent<NatsConnectionFactoryConfig> event) {
+                NatsConnectionFactoryConfig config = event.getBean();
+                config.getBuilder().connectionListener(new Callback());
+                return config;
+            }
+
+            public static class Callback implements ConnectionListener {
+                @Override
+                public void connectionEvent(Connection connection, Events type) {
+                }
+
+                @Override
+                public String toString() {
+                    return "%s";
+                }
+            }
+        }
+        """;
+
     private static GenericContainer<?> nats;
 
     @TempDir
@@ -255,6 +291,41 @@ class NatsReloadTest {
                 && received(harness.context(), "example.PushListener").equals(List.of("second two")));
             ReloadTck.assertRetiredGenerationsCollected(harness);
             management.deleteStream(STREAM);
+        }
+    }
+
+    @Test
+    void aConnectionAnApplicationListenerMayCustomiseIsNotRetained() throws Exception {
+        String address = "nats://" + nats.getHost() + ":" + nats.getMappedPort(CLIENT_PORT);
+        try (Connection connection = Nats.connect(address);
+             ReloadHarness harness = ReloadHarness.inDirectory(project)) {
+            int baseline = connections();
+
+            harness.property("nats.default.addresses", address);
+            harness.source("example.Listener", LISTENER.formatted(SUBJECT, "first"));
+            harness.source("example.Customizer", CUSTOMIZER.formatted("first callback"));
+            harness.start();
+            awaitTrue("the first generation connected", () -> connections() == baseline + 1);
+            Connection first = harness.context().getBean(Connection.class);
+            assertEquals("first callback", String.valueOf(first.getOptions().getConnectionListener()));
+
+            // the callback changes: the next generation connects again, with the new one
+            harness.source("example.Customizer", CUSTOMIZER.formatted("second callback"));
+            harness.source("example.Listener", LISTENER.formatted(SUBJECT, "second"));
+            harness.reload();
+            assertEquals(2, harness.generation());
+
+            Connection second = harness.context().getBean(Connection.class);
+            assertNotSame(first, second, "a connection an application listener may customise is not retained");
+            assertEquals("second callback", String.valueOf(second.getOptions().getConnectionListener()));
+            assertEquals(Connection.Status.CLOSED, first.getStatus(), "the connection of the stopped generation is closed");
+            first = null;
+            awaitTrue("the server has the one connection of the second generation", () -> connections() == baseline + 1);
+
+            connection.publish(SUBJECT, "two".getBytes(StandardCharsets.UTF_8));
+            awaitTrue("the second generation receives on its connection", () -> received(harness.context(), "example.Listener").equals(List.of("second two")));
+            // nothing keeps the callback of the first generation, and its class, reachable
+            ReloadTck.assertRetiredGenerationsCollected(harness);
         }
     }
 

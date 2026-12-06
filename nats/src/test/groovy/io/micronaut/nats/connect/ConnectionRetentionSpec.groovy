@@ -17,7 +17,10 @@ package io.micronaut.nats.connect
 
 import io.micronaut.context.ApplicationContext
 import io.micronaut.context.BeanLocator
+import io.micronaut.context.annotation.Requires
 import io.micronaut.context.annotation.Retain
+import io.micronaut.context.event.BeanCreatedEvent
+import io.micronaut.context.event.BeanCreatedEventListener
 import io.micronaut.context.event.ApplicationEventPublisher
 import io.micronaut.core.value.PropertyResolver
 import io.micronaut.inject.BeanDefinition
@@ -26,6 +29,7 @@ import io.micronaut.scheduling.TaskExecutors
 import io.nats.client.Connection
 import io.nats.client.JetStream
 import io.nats.client.JetStreamManagement
+import jakarta.inject.Singleton
 import spock.lang.Specification
 
 import java.util.concurrent.ExecutorService
@@ -34,16 +38,15 @@ import java.util.concurrent.ExecutorService
  * Development mode retains a bean across a restart only when what it received, transitively, holds nothing bound to
  * the context: the connection, its factory and configuration, and the consumer executor service the connection
  * dispatches on. The JetStream beans receive a provider of the connection, which they resolve only for a configuration
- * with JetStream, so they are not retained: each generation makes them again over the retained connection.
+ * with JetStream, so they are not retained: each generation makes them again over the retained connection. A connection
+ * whose configuration an application listener may change is not retained either, as the listener may give it objects
+ * of the stopped generation.
  */
 class ConnectionRetentionSpec extends Specification {
 
     void "the connection carries @Retain and receives nothing bound to the context, and the JetStream beans are not retained"() {
         given:
-        ApplicationContext context = ApplicationContext.run([
-                'nats.default.addresses'                       : ['nats://localhost:4222'],
-                'nats.default.jetstream.streams.events.subjects': ['events.>'],
-        ])
+        ApplicationContext context = devContext()
 
         when:
         List<BeanDefinition<?>> retained = [Connection].collect { context.getBeanDefinition(it) }
@@ -69,5 +72,89 @@ class ConnectionRetentionSpec extends Specification {
 
         cleanup:
         context.close()
+    }
+
+    void "in development mode, the connection is built without retention when an application listener or bean may change its configuration"() {
+        given:
+        ApplicationContext context = devContext(['spec.customiser': customiser])
+
+        expect:
+        !retained(context)
+
+        cleanup:
+        context.close()
+
+        where:
+        customiser << ['config', 'object', 'raw']
+    }
+
+    void "a listener of another type does not keep the connection from being retained"() {
+        given:
+        ApplicationContext context = devContext(['spec.customiser': 'other'])
+
+        expect:
+        retained(context)
+
+        cleanup:
+        context.close()
+    }
+
+    void "outside development mode the connection is built without retention"() {
+        given:
+        ApplicationContext context = ApplicationContext.run(['nats.default.addresses': ['nats://localhost:4222']])
+
+        expect:
+        !retained(context)
+
+        cleanup:
+        context.close()
+    }
+
+    private static ApplicationContext devContext(Map<String, Object> extra = [:]) {
+        return ApplicationContext.run([
+                'micronaut.dev.enabled'                        : true,
+                'nats.default.addresses'                       : ['nats://localhost:4222'],
+                'nats.default.jetstream.streams.events.subjects': ['events.>'],
+        ] + extra)
+    }
+
+    private static boolean retained(ApplicationContext context) {
+        return context.getBeanDefinition(Connection).getAnnotationMetadata().getDeclaredMetadata().hasAnnotation(Retain)
+    }
+
+    @Singleton
+    @Requires(property = 'spec.customiser', value = 'config')
+    static class ConfigCustomiser implements BeanCreatedEventListener<NatsConnectionFactoryConfig> {
+        @Override
+        NatsConnectionFactoryConfig onCreated(BeanCreatedEvent<NatsConnectionFactoryConfig> event) {
+            return event.bean
+        }
+    }
+
+    @Singleton
+    @Requires(property = 'spec.customiser', value = 'object')
+    static class ObjectCustomiser implements BeanCreatedEventListener<Object> {
+        @Override
+        Object onCreated(BeanCreatedEvent<Object> event) {
+            return event.bean
+        }
+    }
+
+    @Singleton
+    @Requires(property = 'spec.customiser', value = 'raw')
+    static class RawCustomiser implements BeanCreatedEventListener {
+        @Override
+        Object onCreated(BeanCreatedEvent event) {
+            return event.bean
+        }
+    }
+
+    @Singleton
+    @Requires(property = 'spec.customiser', value = 'other')
+    static class OtherListener implements BeanCreatedEventListener<StringBuilder> {
+        @Override
+        StringBuilder onCreated(BeanCreatedEvent<StringBuilder> event) {
+            return event.bean
+        }
     }
 }

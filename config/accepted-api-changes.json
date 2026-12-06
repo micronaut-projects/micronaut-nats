@@ -299,10 +299,14 @@
 },{
   "type": "io.micronaut.nats.jetstream.$JetStreamFactory$JetStreamManagement0$Definition",
   "member": "Method io.micronaut.nats.jetstream.$JetStreamFactory$JetStreamManagement0$Definition.instantiate(io.micronaut.context.BeanResolutionContext,io.micronaut.context.BeanContext)",
-  "reason": "Generated bean definition: the JetStream beans receive their connection as a parameter, so the definition instantiates with arguments"
+  "reason": "Generated bean definition: the JetStream beans receive a provider of their connection as a parameter, so the definition instantiates with arguments"
 },{
   "type": "io.micronaut.nats.jetstream.$JetStreamFactory$JetStream1$Definition",
   "member": "Method io.micronaut.nats.jetstream.$JetStreamFactory$JetStream1$Definition.instantiate(io.micronaut.context.BeanResolutionContext,io.micronaut.context.BeanContext)",
-  "reason": "Generated bean definition: the JetStream beans receive their connection as a parameter, so the definition instantiates with arguments"
+  "reason": "Generated bean definition: the JetStream beans receive a provider of their connection as a parameter, so the definition instantiates with arguments"
+},{
+  "type": "io.micronaut.nats.connect.$NatsConnectionFactory$Connection0$Definition",
+  "member": "Method io.micronaut.nats.connect.$NatsConnectionFactory$Connection0$Definition.isEnabled(io.micronaut.context.BeanContext)",
+  "reason": "Generated bean definition: the connection is built by this definition only where development mode does not retain it, so the definition has a condition"
 }
 ]

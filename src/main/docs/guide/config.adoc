@@ -107,6 +107,8 @@ NOTE: Options which require objects at runtime (for example executors, listeners
 
 In development mode, a restart of the application keeps each NATS connection open and hands it to the next application context, until the configuration under `nats` or `micronaut.executors.consumer` changes, which closes it and connects again. The `JetStream` and `JetStreamManagement` beans are created again by each context, over the connection it was handed.
 
+A connection is not kept when the application may customise its configuration: when a link:{apimicronaut}context/event/BeanCreatedEventListener.html[BeanCreatedEventListener] of `NatsConnectionFactoryConfig`, or of a type it is assignable to such as `Object`, is present, or a bean replaces `NatsConnectionFactoryConfig`. Such a listener may give the connection objects of the application, such as a connection or error listener, which would otherwise outlive the code that defined them. Each context then opens its own connection, as outside development mode.
+
 As the stopped context closes, the consumers of the `@NatsListener` and `@JetStreamListener` beans are closed automatically: their dispatchers are closed and their push subscriptions unsubscribed, so the retained connection delivers nothing more to the listeners of the stopped context, and the next context subscribes again.
 
 A subscription created through `ConsumerRegistry.newSubscription` is not tracked: it belongs to the bean that created it, and stays alive on the retained connection unless that bean unsubscribes when it is destroyed, for example in a `@PreDestroy` method.
