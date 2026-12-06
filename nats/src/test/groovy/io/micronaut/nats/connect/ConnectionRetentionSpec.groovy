@@ -22,7 +22,6 @@ import io.micronaut.context.event.ApplicationEventPublisher
 import io.micronaut.core.value.PropertyResolver
 import io.micronaut.inject.BeanDefinition
 import io.micronaut.inject.qualifiers.Qualifiers
-import io.micronaut.nats.jetstream.JetStreamFactory
 import io.micronaut.scheduling.TaskExecutors
 import io.nats.client.Connection
 import io.nats.client.JetStream
@@ -33,12 +32,13 @@ import java.util.concurrent.ExecutorService
 
 /**
  * Development mode retains a bean across a restart only when what it received, transitively, holds nothing bound to
- * the context: the connection and the JetStream beans, their factories and configuration, and the consumer executor
- * service the connection dispatches on.
+ * the context: the connection, its factory and configuration, and the consumer executor service the connection
+ * dispatches on. The JetStream beans receive a provider of the connection, which they resolve only for a configuration
+ * with JetStream, so they are not retained: each generation makes them again over the retained connection.
  */
 class ConnectionRetentionSpec extends Specification {
 
-    void "the connection and the JetStream beans carry @Retain and receive nothing bound to the context"() {
+    void "the connection carries @Retain and receives nothing bound to the context, and the JetStream beans are not retained"() {
         given:
         ApplicationContext context = ApplicationContext.run([
                 'nats.default.addresses'                       : ['nats://localhost:4222'],
@@ -46,16 +46,17 @@ class ConnectionRetentionSpec extends Specification {
         ])
 
         when:
-        List<BeanDefinition<?>> retained = [Connection, JetStream, JetStreamManagement].collect { context.getBeanDefinition(it) }
+        List<BeanDefinition<?>> retained = [Connection].collect { context.getBeanDefinition(it) }
+        List<BeanDefinition<?>> jetStream = [JetStream, JetStreamManagement].collect { context.getBeanDefinition(it) }
         List<BeanDefinition<?>> closure = retained + [
                 context.getBeanDefinition(NatsConnectionFactory),
-                context.getBeanDefinition(JetStreamFactory),
                 context.getBeanDefinition(NatsConnectionFactoryConfig),
                 context.getBeanDefinition(ExecutorService, Qualifiers.byName(TaskExecutors.MESSAGE_CONSUMER)),
         ]
 
         then:
         retained.every { it.getAnnotationMetadata().getDeclaredMetadata().stringValues(Retain, "invalidatedBy") as List == ['nats', 'micronaut.executors.consumer'] }
+        jetStream.every { !it.getAnnotationMetadata().getDeclaredMetadata().hasAnnotation(Retain) }
         closure.every { BeanDefinition<?> definition ->
             !definition.isProxy() && definition.requiredComponents.every { Class<?> type ->
                 !BeanLocator.isAssignableFrom(type)

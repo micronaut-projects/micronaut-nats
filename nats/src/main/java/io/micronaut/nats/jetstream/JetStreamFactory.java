@@ -16,12 +16,10 @@
 package io.micronaut.nats.jetstream;
 
 import io.micronaut.context.BeanContext;
+import io.micronaut.context.BeanProvider;
 import io.micronaut.context.annotation.EachBean;
 import io.micronaut.context.annotation.Factory;
-import io.micronaut.context.annotation.Parameter;
-import io.micronaut.context.annotation.Retain;
 import io.micronaut.nats.connect.NatsConnectionFactoryConfig;
-import io.micronaut.scheduling.executor.ExecutorConfiguration;
 import io.nats.client.Connection;
 import io.nats.client.JetStream;
 import io.nats.client.JetStreamApiException;
@@ -43,8 +41,8 @@ import java.io.IOException;
 public class JetStreamFactory {
 
     /**
-     * Creates the factory. It holds nothing bound to the context: the JetStream beans receive their connection, so
-     * that development mode can retain them, with the connection, across a restart.
+     * Creates the factory. The JetStream beans receive a provider of their connection, which they resolve only for a
+     * configuration with JetStream, so that a connection without it is not opened for them.
      *
      * @since 5.2.0
      */
@@ -54,7 +52,7 @@ public class JetStreamFactory {
 
     /**
      * @param beanContext The bean context, not used
-     * @deprecated The JetStream beans receive their connection, use {@link #JetStreamFactory()}
+     * @deprecated The JetStream beans receive a provider of their connection, use {@link #JetStreamFactory()}
      */
     @Deprecated(since = "5.2.0")
     public JetStreamFactory(BeanContext beanContext) {
@@ -63,16 +61,15 @@ public class JetStreamFactory {
 
     /**
      * @param config The jetstream configuration
-     * @param connection The connection of the configuration
+     * @param connectionProvider The connection of the configuration, resolved only when it has JetStream
      * @return The jetstream management
      * @throws IOException in case of communication issue
      */
     @Singleton
     @EachBean(NatsConnectionFactoryConfig.class)
-    @Retain(invalidatedBy = {NatsConnectionFactoryConfig.PREFIX, ExecutorConfiguration.PREFIX_CONSUMER})
-    JetStreamManagement jetStreamManagement(NatsConnectionFactoryConfig config, @Parameter Connection connection) throws IOException {
+    JetStreamManagement jetStreamManagement(NatsConnectionFactoryConfig config, BeanProvider<Connection> connectionProvider) throws IOException {
         if (config.getJetstream() != null) {
-            return connection.jetStreamManagement(
+            return connectionProvider.get().jetStreamManagement(
                     config.getJetstream().toJetStreamOptions());
         }
         return null;
@@ -80,16 +77,16 @@ public class JetStreamFactory {
 
     /**
      * @param config The jetstream configuration
-     * @param connection The connection of the configuration
+     * @param connectionProvider The connection of the configuration, resolved only when it has JetStream
      * @return The jetstream
      * @throws IOException           in case of communication issue
      * @throws JetStreamApiException the request had an error related to the data
      */
     @Singleton
     @EachBean(NatsConnectionFactoryConfig.class)
-    @Retain(invalidatedBy = {NatsConnectionFactoryConfig.PREFIX, ExecutorConfiguration.PREFIX_CONSUMER})
-    JetStream jetStream(NatsConnectionFactoryConfig config, @Parameter Connection connection) throws IOException, JetStreamApiException {
+    JetStream jetStream(NatsConnectionFactoryConfig config, BeanProvider<Connection> connectionProvider) throws IOException, JetStreamApiException {
         if (config.getJetstream() != null) {
+            Connection connection = connectionProvider.get();
             createOrUpdateStreams(config, connection);
 
             return connection.jetStream(config.getJetstream().toJetStreamOptions());

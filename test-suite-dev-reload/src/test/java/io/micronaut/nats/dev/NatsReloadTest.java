@@ -184,7 +184,7 @@ class NatsReloadTest {
             List<String> firstCore = received(harness.context(), "example.Listener");
             List<String> firstPush = received(harness.context(), "example.PushListener");
             Connection retained = harness.context().getBean(Connection.class);
-            JetStream retainedJetStream = harness.context().getBean(JetStream.class);
+            JetStream firstGenerationJetStream = harness.context().getBean(JetStream.class);
             long reloadStart = System.nanoTime();
             harness.reload();
             assertEquals(2, harness.generation());
@@ -192,9 +192,10 @@ class NatsReloadTest {
 
             // the second generation subscribes on the connection of the first: the server never saw another one
             ReloadTck.assertRetained(harness, retained);
-            ReloadTck.assertRetained(harness, retainedJetStream);
             assertSame(retained, harness.context().getBean(Connection.class));
-            assertSame(retainedJetStream, harness.context().getBean(JetStream.class));
+            // the JetStream bean receives a provider of the connection, so it is made again, over the retained connection
+            assertNotSame(firstGenerationJetStream, harness.context().getBean(JetStream.class));
+            firstGenerationJetStream = null;
             assertEquals(Connection.Status.CONNECTED, retained.getStatus());
             assertEquals(baseline + 1, connections(), "the server has the one retained connection");
             publish(connection, jetStream, "two");

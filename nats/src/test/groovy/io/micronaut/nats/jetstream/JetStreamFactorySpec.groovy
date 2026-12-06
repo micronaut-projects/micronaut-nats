@@ -16,6 +16,7 @@
 package io.micronaut.nats.jetstream
 
 import io.micronaut.context.ApplicationContext
+import io.micronaut.context.exceptions.BeanInstantiationException
 import io.micronaut.inject.qualifiers.Qualifiers
 import io.micronaut.nats.annotation.NatsConnection
 import io.nats.client.JetStream
@@ -46,6 +47,35 @@ class JetStreamFactorySpec extends AbstractJetstreamTest {
         jsm != null
         applicationContext.getBean(JetStream, Qualifiers.byName(NatsConnection.DEFAULT_CONNECTION)) != null
         !jsm.getStreams().contains("widgets")
+
+        cleanup:
+        applicationContext.close()
+    }
+
+    void "a connection without JetStream is not opened for the JetStream beans, so an offline server does not affect those of another connection"() {
+        given: 'a second connection, without JetStream, to a server that is not running'
+        int offlinePort = new ServerSocket(0).withCloseable { it.localPort }
+        ApplicationContext applicationContext = startContext(["nats.offline.addresses": ["nats://localhost:${offlinePort}".toString()]])
+
+        expect: 'the beans of the connection with JetStream, the JetStream bean creating the stream'
+        applicationContext.getBean(JetStream, Qualifiers.byName(NatsConnection.DEFAULT_CONNECTION)) != null
+        applicationContext.getBean(JetStreamManagement, Qualifiers.byName(NatsConnection.DEFAULT_CONNECTION)).getStreamInfo("widgets") != null
+
+        when: 'the JetStream bean of the connection without JetStream is asked for'
+        applicationContext.getBean(JetStream, Qualifiers.byName("offline"))
+
+        then: 'there is none, and its connection was not opened to find out'
+        BeanInstantiationException jetStream = thrown()
+        jetStream.message.contains("returned null")
+        !jetStream.message.contains("Error creating connection")
+
+        when:
+        applicationContext.getBean(JetStreamManagement, Qualifiers.byName("offline"))
+
+        then:
+        BeanInstantiationException management = thrown()
+        management.message.contains("returned null")
+        !management.message.contains("Error creating connection")
 
         cleanup:
         applicationContext.close()
