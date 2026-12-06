@@ -23,6 +23,7 @@ import io.micronaut.nats.jetstream.intercept.JetStreamIntroductionAdvice
 import io.micronaut.nats.jetstream.intercept.JetStreamPushConsumerAdvice
 import io.micronaut.nats.serdes.NatsMessageSerDes
 import io.micronaut.nats.serdes.NatsMessageSerDesRegistry
+import io.nats.client.Connection
 import io.nats.client.Dispatcher
 import io.nats.client.JetStreamManagement
 import io.nats.client.Message
@@ -52,6 +53,7 @@ class NatsReloadSpec extends Specification {
     static final String SUBJECT = 'devreload.core'
     static final String STREAM = 'devreload'
     static final String JS_SUBJECT = 'devreload.js.one'
+    static final String FACTORY_SUBJECT = 'devreload.factory'
 
     static GenericContainer natsContainer = new GenericContainer("nats:latest")
         .withCommand("--js")
@@ -330,19 +332,41 @@ class NatsReloadSpec extends Specification {
         dispatcher().active
     }
 
-    void "in development mode an in-place change of a factory that produces a serializer recreates the registries"() {
+    void "in development mode an in-place change of a factory that produces a serializer recreates the serializer, then the registries, and the consumers use the new serializer"() {
         given:
-        devContext(true)
+        SerDesFactory.version = 'one'
+        devContext(true, ['spec.factory-listener': true])
         NatsMessageSerDesRegistry serDes = context.getBean(NatsMessageSerDesRegistry)
         NatsConsumerAdvice advice = context.getBean(NatsConsumerAdvice)
+        FactorySerDes product = context.getBean(FactorySerDes)
+        FactoryListener listener = context.getBean(FactoryListener)
+        Connection connection = context.getBean(Connection)
 
         when:
+        connection.publish(FACTORY_SUBJECT, 'first'.bytes)
+
+        then: 'the consumer receives what the serializer the factory made reads'
+        conditions.eventually { assert listener.received == ['first from one'] }
+
+        when: 'the factory method is changed in place to make the serializer differently'
+        SerDesFactory.version = 'two'
         context.publishEvent(classChange([] as Set, [new ClassChange(SerDesFactory.name, ClassChange.Kind.MODIFIED)], ReloadStrategy.RELOAD))
 
-        then:
+        then: 'the serializer is made again by the factory, before the registries that hold it'
+        !context.getBean(FactorySerDes).is(product)
+        context.getBean(FactorySerDes).version == 'two'
         !context.getBean(NatsMessageSerDesRegistry).is(serDes)
         !context.getBean(NatsConsumerAdvice).is(advice)
-        dispatcher().active
+        dispatchers().every { it.active }
+
+        when:
+        connection.publish(FACTORY_SUBJECT, 'second'.bytes)
+
+        then: 'the consumer receives what the new serializer reads'
+        conditions.eventually { assert listener.received == ['first from one', 'second from two'] }
+
+        cleanup:
+        SerDesFactory.version = 'one'
     }
 
     void "in development mode an in-place change of a class with a listener annotation on a package-private method restarts the consumers"() {
@@ -361,9 +385,9 @@ class NatsReloadSpec extends Specification {
         dispatcher().active
     }
 
-    private void devContext(boolean track) {
+    private void devContext(boolean track, Map<String, Object> extra = [:]) {
         context = ApplicationContext.builder()
-            .properties(properties() + ['micronaut.dev.enabled': true])
+            .properties(properties() + ['micronaut.dev.enabled': true] + extra)
             .environments("test")
             .beanDependencyTrackingEnabled(track)
             .start()
@@ -389,6 +413,14 @@ class NatsReloadSpec extends Specification {
         Set<String> ids = advice.consumerIds
         assert ids.size() == 1
         return (Dispatcher) advice.getConsumer(ids.first())
+    }
+
+    /**
+     * The dispatchers of every core NATS listener.
+     */
+    private List<Dispatcher> dispatchers() {
+        NatsConsumerAdvice advice = context.getBean(NatsConsumerAdvice)
+        return advice.consumerIds.collect { (Dispatcher) advice.getConsumer(it) }
     }
 
     private static Class<?> reloader() {
@@ -504,26 +536,60 @@ class NatsReloadSpec extends Specification {
     @Factory
     @Requires(property = 'spec.name', value = 'NatsReloadSpec')
     static class SerDesFactory {
+        /**
+         * What the factory method gives the serializer, as an edit of the method in place would change it.
+         */
+        static volatile String version = 'one'
+
         @Singleton
         FactorySerDes serDes() {
-            return new FactorySerDes()
+            return new FactorySerDes(version)
         }
     }
 
-    static class FactorySerDes implements NatsMessageSerDes<Currency> {
-        @Override
-        Currency deserialize(Message message, Argument<Currency> type) {
-            return Currency.getInstance(new String(message.data))
+    /**
+     * A serializer whose state the factory gives it when it constructs it.
+     */
+    static class FactorySerDes implements NatsMessageSerDes<FactoryValue> {
+        final String version
+
+        FactorySerDes(String version) {
+            this.version = version
         }
 
         @Override
-        byte[] serialize(Currency data) {
-            return data?.currencyCode?.bytes
+        FactoryValue deserialize(Message message, Argument<FactoryValue> type) {
+            return new FactoryValue(new String(message.data) + ' from ' + version)
         }
 
         @Override
-        boolean supports(Argument<Currency> type) {
-            return type.type == Currency
+        byte[] serialize(FactoryValue data) {
+            return data?.text?.bytes
+        }
+
+        @Override
+        boolean supports(Argument<FactoryValue> type) {
+            return type.type == FactoryValue
+        }
+    }
+
+    static class FactoryValue {
+        final String text
+
+        FactoryValue(String text) {
+            this.text = text
+        }
+    }
+
+    @NatsListener
+    @Requires(property = 'spec.name', value = 'NatsReloadSpec')
+    @Requires(property = 'spec.factory-listener', value = 'true')
+    static class FactoryListener {
+        final List<String> received = new CopyOnWriteArrayList<>()
+
+        @Subject(FACTORY_SUBJECT)
+        void receive(FactoryValue value) {
+            received.add(value.text)
         }
     }
 

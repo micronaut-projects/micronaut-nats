@@ -73,7 +73,9 @@ import java.util.stream.Stream;
  *     applied in place that retires a classloader, recreates the serializer registry, the binder registry, the
  *     {@link NatsIntroductionAdvice} and the {@link JetStreamIntroductionAdvice}, which cache the publisher state by
  *     method. The beans that received them, the client beans and the consumer advices among them, are destroyed with
- *     them, as the dependency graph records, and the consumers are restarted.</li>
+ *     them, as the dependency graph records, and the consumers are restarted. A serializer, binder or client created
+ *     already whose class, or the factory that produces it, changed in place is recreated first, so that the new
+ *     registries receive what its changed constructor or factory method makes now, not the instance made before.</li>
  *     <li>A class change applied in place that touches none of these recreates nothing.</li>
  * </ul>
  *
@@ -165,7 +167,7 @@ final class DevelopmentNatsReloader {
             return;
         }
         if (!change.retiredLoaders().isEmpty()) {
-            restartConsumers(true, List.of(), "a reload retired a classloader");
+            restartConsumers(List.of(), true, List.of(), "a reload retired a classloader");
             return;
         }
         List<String> listeners = new ArrayList<>();
@@ -176,8 +178,27 @@ final class DevelopmentNatsReloader {
         // received, such as a JSON mapper, destroyed the advice with it, and the context created it again and
         // restarted it
         if (registries || !listeners.isEmpty()) {
-            restartConsumers(registries, listeners, registries ? "a serializer, a binder or a NATS client changed" : listeners + " changed");
+            List<Object> registered = registries ? changedRegisteredBeans(change) : List.of();
+            restartConsumers(registered, registries, listeners, registries ? "a serializer, a binder or a NATS client changed" : listeners + " changed");
         }
+    }
+
+    /**
+     * The serializers, binders, registries and clients created already that the change touches: their class, or the
+     * factory that produces them. Each holds what its constructor or factory method gave it, so the registries built
+     * again would receive the same instance, with the state of the code before the change, unless it is recreated.
+     *
+     * @param change The change
+     * @return The beans, in the order the context holds them
+     */
+    private List<Object> changedRegisteredBeans(ClassChangeEvent change) {
+        List<Object> beans = new ArrayList<>();
+        for (BeanRegistration<?> registration : beanContext.getActiveBeanRegistrations(REGISTERED)) {
+            if (change.affectsDefinition(registration.getBeanDefinition())) {
+                add(beans, registration.bean());
+            }
+        }
+        return beans;
     }
 
     /**
@@ -351,21 +372,27 @@ final class DevelopmentNatsReloader {
      * again at once and gives it its methods, as at startup, so that it starts the consumers again on top of the new
      * beans. Nothing is created that was not created already, but for the listener beans the advices start.
      *
+     * @param registered The serializers, binders and clients whose code changed, recreated before the registries,
+     * so that the registries built again receive the new instances
      * @param registries Whether to recreate the serializer and binder registries and the client advices, and the
      * beans that received them
      * @param listeners The listener classes that changed, whose beans are recreated
      * @param reason Why, for the log
      */
-    private void restartConsumers(boolean registries, List<String> listeners, String reason) {
+    private void restartConsumers(List<Object> registered, boolean registries, List<String> listeners, String reason) {
         if (!(beanContext instanceof WatchableBeanContext context)) {
             return;
         }
         // taken first: recreating one destroys the beans that received it, as the graph records them. The listener
         // beans go first, as an advice starts its consumers again as soon as it is recreated, on the listener beans
-        // it finds then; the advices go last, recreated already, and so skipped, when a registry they received was
+        // it finds then; a changed serializer, binder or client goes before the registries that hold it, which it
+        // destroys with it; the advices go last, recreated already, and so skipped, when a registry they received was
         List<Object> beans = new ArrayList<>();
         if (!listeners.isEmpty()) {
             addListenerBeans(beans, listeners);
+        }
+        for (Object bean : registered) {
+            add(beans, bean);
         }
         if (registries) {
             addActiveBeans(beans, REGISTRIES);
@@ -443,7 +470,7 @@ final class DevelopmentNatsReloader {
         @Override
         public void onChange(BeanDefinitionChange<Object> change) {
             if (!ignored(change)) {
-                restartConsumers(false, names(change), "listener definitions changed");
+                restartConsumers(List.of(), false, names(change), "listener definitions changed");
             }
         }
 
@@ -532,7 +559,7 @@ final class DevelopmentNatsReloader {
         @Override
         public void onChange(BeanDefinitionChange<Object> change) {
             if (!ignored(change)) {
-                restartConsumers(true, List.of(), names(change) + " registered or removed");
+                restartConsumers(List.of(), true, List.of(), names(change) + " registered or removed");
             }
         }
 
