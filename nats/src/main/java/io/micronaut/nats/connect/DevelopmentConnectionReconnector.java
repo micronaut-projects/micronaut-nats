@@ -21,6 +21,8 @@ import io.micronaut.context.WatchableBeanContext;
 import io.micronaut.context.annotation.Context;
 import io.micronaut.context.env.DevelopmentActive;
 import io.micronaut.core.annotation.Internal;
+import io.micronaut.core.annotation.Order;
+import io.micronaut.core.order.Ordered;
 import io.micronaut.nats.intercept.NatsConsumerAdvice;
 import io.micronaut.nats.intercept.NatsIntroductionAdvice;
 import io.micronaut.nats.jetstream.intercept.JetStreamIntroductionAdvice;
@@ -47,6 +49,10 @@ import java.util.List;
  * again, without calling it, so the listener would never see that connection. The adopted connection is recreated:
  * it is closed, and the definition connects again, with the listener applied. What the context made over it before
  * this bean, the JetStream beans, the client advices and the consumer advices, is made again over the new connection.
+ * It is created before the other beans created at startup, those that ask to be created first aside, so that what
+ * they look up or publish with is made over the new connection. A client called by a bean created before it publishes
+ * on the new connection too, its advice being made again, but a key-value or object store handle such a bean holds,
+ * made for the bean that receives it and not recreated with the connection, stays one of the closed connection.
  *
  * @author graemerocher
  * @since 5.2.0
@@ -54,7 +60,14 @@ import java.util.List;
 @Internal
 @Context
 @DevelopmentActive
+@Order(DevelopmentConnectionReconnector.ORDER)
 final class DevelopmentConnectionReconnector {
+
+    /**
+     * Before the beans created at startup, the beans of the application among them, unless they ask to be created
+     * first.
+     */
+    static final int ORDER = Ordered.HIGHEST_PRECEDENCE + 100;
 
     private static final Logger LOG = LoggerFactory.getLogger(DevelopmentConnectionReconnector.class);
 

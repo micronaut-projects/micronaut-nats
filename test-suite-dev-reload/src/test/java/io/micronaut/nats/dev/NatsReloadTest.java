@@ -166,8 +166,8 @@ class NatsReloadTest {
         """;
 
     /**
-     * A bean created before any other that publishes through the client as it is created: the client caches what it
-     * publishes on before the generation can connect again.
+     * A bean that asks to be created before any other and publishes through the client as it is created: the client
+     * caches what it publishes on before the generation can connect again.
      */
     private static final String STARTUP = """
         package example;
