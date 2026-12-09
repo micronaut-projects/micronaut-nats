@@ -329,6 +329,38 @@ class NatsReloadTest {
         }
     }
 
+    @Test
+    void aListenerAddedByARestartReleasesTheRetainedConnection() throws Exception {
+        String address = "nats://" + nats.getHost() + ":" + nats.getMappedPort(CLIENT_PORT);
+        try (Connection connection = Nats.connect(address);
+             ReloadHarness harness = ReloadHarness.inDirectory(project)) {
+            int baseline = connections();
+
+            harness.property("nats.default.addresses", address);
+            harness.source("example.Listener", LISTENER.formatted(SUBJECT, "first"));
+            harness.start();
+            awaitTrue("the first generation connected", () -> connections() == baseline + 1);
+            Connection first = harness.context().getBean(Connection.class);
+
+            // the first listener that may customise the connection is added: the next generation connects again
+            harness.source("example.Customizer", CUSTOMIZER.formatted("added callback"));
+            harness.source("example.Listener", LISTENER.formatted(SUBJECT, "second"));
+            harness.reload();
+            assertEquals(2, harness.generation());
+
+            Connection second = harness.context().getBean(Connection.class);
+            assertNotSame(first, second, "the retained connection is not adopted once a listener may customise it");
+            assertEquals("added callback", String.valueOf(second.getOptions().getConnectionListener()));
+            assertEquals(Connection.Status.CLOSED, first.getStatus(), "the released connection is closed");
+            first = null;
+            awaitTrue("the server has the one connection of the second generation", () -> connections() == baseline + 1);
+
+            connection.publish(SUBJECT, "two".getBytes(StandardCharsets.UTF_8));
+            awaitTrue("the second generation receives on its connection", () -> received(harness.context(), "example.Listener").equals(List.of("second two")));
+            ReloadTck.assertRetiredGenerationsCollected(harness);
+        }
+    }
+
     private static String properties(String address, String pingInterval) {
         // as the harness wrote them at the start, with the ping interval
         return "nats.default.addresses=" + address + "\n"

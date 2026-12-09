@@ -17,6 +17,9 @@ package io.micronaut.nats.connect;
 
 import java.io.IOException;
 import java.security.GeneralSecurityException;
+import java.util.Collections;
+import java.util.Set;
+import java.util.WeakHashMap;
 import java.util.concurrent.ExecutorService;
 
 import io.micronaut.context.annotation.Bean;
@@ -41,6 +44,13 @@ import jakarta.inject.Singleton;
  */
 @Factory
 public class NatsConnectionFactory {
+
+    /**
+     * The connections made for retention, in development mode only, which a later generation may adopt: held weakly,
+     * so that a released connection is not kept. A generation that cannot retain the connections makes again one it
+     * adopted, see {@link DevelopmentConnectionReconnector}.
+     */
+    private static final Set<Connection> RETAINABLE = Collections.synchronizedSet(Collections.newSetFromMap(new WeakHashMap<>()));
 
     /**
      * Creates the connection: outside development mode, and in development mode when an application listener or bean
@@ -79,7 +89,19 @@ public class NatsConnectionFactory {
     @Retain(invalidatedBy = {NatsConnectionFactoryConfig.PREFIX, ExecutorConfiguration.PREFIX_CONSUMER})
     Connection retainedConnection(NatsConnectionFactoryConfig connectionFactory,
             @Named(TaskExecutors.MESSAGE_CONSUMER) ExecutorService executorService) {
-        return connect(connectionFactory, executorService);
+        Connection connection = connect(connectionFactory, executorService);
+        RETAINABLE.add(connection);
+        return connection;
+    }
+
+    /**
+     * Whether the connection was made for retention, by a generation that could retain it.
+     *
+     * @param connection The connection
+     * @return Whether it was made for retention
+     */
+    static boolean madeForRetention(Object connection) {
+        return RETAINABLE.contains(connection);
     }
 
     private static Connection connect(NatsConnectionFactoryConfig connectionFactory, ExecutorService executorService) {
