@@ -22,6 +22,8 @@ import io.micronaut.context.annotation.Context;
 import io.micronaut.context.env.DevelopmentActive;
 import io.micronaut.core.annotation.Internal;
 import io.micronaut.nats.intercept.NatsConsumerAdvice;
+import io.micronaut.nats.intercept.NatsIntroductionAdvice;
+import io.micronaut.nats.jetstream.intercept.JetStreamIntroductionAdvice;
 import io.micronaut.nats.jetstream.intercept.JetStreamPushConsumerAdvice;
 import io.nats.client.Connection;
 import io.nats.client.JetStream;
@@ -44,7 +46,7 @@ import java.util.List;
  * generation has retained its connection already, and the new one adopts it under the definition that would connect
  * again, without calling it, so the listener would never see that connection. The adopted connection is recreated:
  * it is closed, and the definition connects again, with the listener applied. What the context made over it before
- * this bean, the JetStream beans and the consumer advices, is made again over the new connection.
+ * this bean, the JetStream beans, the client advices and the consumer advices, is made again over the new connection.
  *
  * @author graemerocher
  * @since 5.2.0
@@ -57,11 +59,14 @@ final class DevelopmentConnectionReconnector {
     private static final Logger LOG = LoggerFactory.getLogger(DevelopmentConnectionReconnector.class);
 
     /**
-     * What is made over a connection, in the order it is made again: the JetStream beans, then the consumer advices.
+     * What is made over a connection, in the order it is made again: the JetStream beans, the client advices, which
+     * cache by method the publisher they looked up on the connection, so that a client called before this bean
+     * publishes on the new connection, then the consumer advices.
      */
     private static final List<Class<?>> OVER_THE_CONNECTION = List.of(
         JetStream.class, JetStreamManagement.class, KeyValue.class, KeyValueManagement.class, ObjectStore.class,
-        ObjectStoreManagement.class, NatsConsumerAdvice.class, JetStreamPushConsumerAdvice.class);
+        ObjectStoreManagement.class, NatsIntroductionAdvice.class, JetStreamIntroductionAdvice.class,
+        NatsConsumerAdvice.class, JetStreamPushConsumerAdvice.class);
 
     /**
      * @param beanContext The context

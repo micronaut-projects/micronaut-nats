@@ -152,6 +152,39 @@ class NatsReloadTest {
         }
         """;
 
+    private static final String PRODUCER = """
+        package example;
+
+        import io.micronaut.nats.annotation.NatsClient;
+        import io.micronaut.nats.annotation.Subject;
+
+        @NatsClient
+        public interface Producer {
+            @Subject("%s")
+            void send(String value);
+        }
+        """;
+
+    /**
+     * A bean created before any other that publishes through the client as it is created: the client caches what it
+     * publishes on before the generation can connect again.
+     */
+    private static final String STARTUP = """
+        package example;
+
+        import io.micronaut.context.annotation.Context;
+        import io.micronaut.core.annotation.Order;
+        import io.micronaut.core.order.Ordered;
+
+        @Context
+        @Order(Ordered.HIGHEST_PRECEDENCE)
+        public class Startup {
+            public Startup(Producer producer) {
+                producer.send("%s");
+            }
+        }
+        """;
+
     private static GenericContainer<?> nats;
 
     @TempDir
@@ -325,6 +358,33 @@ class NatsReloadTest {
             connection.publish(SUBJECT, "two".getBytes(StandardCharsets.UTF_8));
             awaitTrue("the second generation receives on its connection", () -> received(harness.context(), "example.Listener").equals(List.of("second two")));
             // nothing keeps the callback of the first generation, and its class, reachable
+            ReloadTck.assertRetiredGenerationsCollected(harness);
+        }
+    }
+
+    @Test
+    void aClientCalledBeforeTheGenerationConnectsAgainPublishesOnTheNewConnection() throws Exception {
+        String address = "nats://" + nats.getHost() + ":" + nats.getMappedPort(CLIENT_PORT);
+        try (ReloadHarness harness = ReloadHarness.inDirectory(project)) {
+            harness.property("nats.default.addresses", address);
+            harness.source("example.Listener", LISTENER.formatted(SUBJECT, "first"));
+            harness.source("example.Producer", PRODUCER.formatted(SUBJECT));
+            harness.start();
+            Connection first = harness.context().getBean(Connection.class);
+
+            // the client publishes on the adopted connection before the generation connects again
+            harness.source("example.Startup", STARTUP.formatted("starting"));
+            harness.source("example.Customizer", CUSTOMIZER.formatted("added callback"));
+            harness.source("example.Listener", LISTENER.formatted(SUBJECT, "second"));
+            harness.reload();
+            assertEquals(2, harness.generation());
+            assertEquals(Connection.Status.CLOSED, first.getStatus(), "the released connection is closed");
+            first = null;
+
+            ApplicationContext context = harness.context();
+            type(context, "example.Producer").getMethod("send", String.class).invoke(bean(context, "example.Producer"), "after");
+            context = null;
+            awaitTrue("the second generation publishes on its new connection", () -> received(harness.context(), "example.Listener").contains("second after"));
             ReloadTck.assertRetiredGenerationsCollected(harness);
         }
     }
