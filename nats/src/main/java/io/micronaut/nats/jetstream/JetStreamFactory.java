@@ -19,6 +19,7 @@ import io.micronaut.context.BeanContext;
 import io.micronaut.context.BeanProvider;
 import io.micronaut.context.annotation.EachBean;
 import io.micronaut.context.annotation.Factory;
+import io.micronaut.inject.qualifiers.Qualifiers;
 import io.micronaut.nats.connect.NatsConnectionFactoryConfig;
 import io.nats.client.Connection;
 import io.nats.client.JetStream;
@@ -69,7 +70,7 @@ public class JetStreamFactory {
     @EachBean(NatsConnectionFactoryConfig.class)
     JetStreamManagement jetStreamManagement(NatsConnectionFactoryConfig config, BeanProvider<Connection> connectionProvider) throws IOException {
         if (config.getJetstream() != null) {
-            return connectionProvider.get().jetStreamManagement(
+            return connection(config, connectionProvider).jetStreamManagement(
                     config.getJetstream().toJetStreamOptions());
         }
         return null;
@@ -86,12 +87,20 @@ public class JetStreamFactory {
     @EachBean(NatsConnectionFactoryConfig.class)
     JetStream jetStream(NatsConnectionFactoryConfig config, BeanProvider<Connection> connectionProvider) throws IOException, JetStreamApiException {
         if (config.getJetstream() != null) {
-            Connection connection = connectionProvider.get();
+            Connection connection = connection(config, connectionProvider);
             createOrUpdateStreams(config, connection);
 
             return connection.jetStream(config.getJetstream().toJetStreamOptions());
         }
         return null;
+    }
+
+    /**
+     * The connection of the configuration, looked up by its name: the provider alone would give the primary
+     * connection when there is more than one.
+     */
+    private static Connection connection(NatsConnectionFactoryConfig config, BeanProvider<Connection> connectionProvider) {
+        return connectionProvider.get(Qualifiers.byName(config.getName()));
     }
 
     private void createOrUpdateStreams(NatsConnectionFactoryConfig config, Connection connection) throws IOException, JetStreamApiException {

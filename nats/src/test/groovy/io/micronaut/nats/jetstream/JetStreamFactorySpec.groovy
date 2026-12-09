@@ -21,6 +21,9 @@ import io.micronaut.inject.qualifiers.Qualifiers
 import io.micronaut.nats.annotation.NatsConnection
 import io.nats.client.JetStream
 import io.nats.client.JetStreamManagement
+import io.nats.client.Nats
+import org.testcontainers.containers.GenericContainer
+import org.testcontainers.containers.wait.strategy.Wait
 
 class JetStreamFactorySpec extends AbstractJetstreamTest {
 
@@ -79,5 +82,35 @@ class JetStreamFactorySpec extends AbstractJetstreamTest {
 
         cleanup:
         applicationContext.close()
+    }
+
+    void "the JetStream beans of a second configuration create its streams on its own server"() {
+        given: 'a second server with JetStream, and a stream configured only for it'
+        GenericContainer second = new GenericContainer("nats:latest")
+                .withCommand("--js")
+                .withExposedPorts(4222)
+                .waitingFor(Wait.forListeningPort())
+        second.start()
+        String secondAddress = "nats://localhost:${second.getMappedPort(4222)}".toString()
+        ApplicationContext applicationContext = startContext([
+                "nats.second.addresses"                          : [secondAddress],
+                "nats.second.jetstream.streams.gadgets.storage-type": "Memory",
+                "nats.second.jetstream.streams.gadgets.subjects"    : ['gadget.>']
+        ])
+
+        when:
+        applicationContext.getBean(JetStream, Qualifiers.byName("second"))
+        JetStreamManagement defaultManagement = applicationContext.getBean(JetStreamManagement, Qualifiers.byName(NatsConnection.DEFAULT_CONNECTION))
+        def secondConnection = Nats.connect(secondAddress)
+
+        then: 'the stream is on the second server, and the default server has only its own'
+        secondConnection.jetStreamManagement().getStreamNames() == ["gadgets"]
+        !defaultManagement.getStreamNames().contains("gadgets")
+        applicationContext.getBean(JetStreamManagement, Qualifiers.byName("second")).getStreamNames() == ["gadgets"]
+
+        cleanup:
+        secondConnection?.close()
+        applicationContext?.close()
+        second.stop()
     }
 }
