@@ -16,6 +16,7 @@
 package io.micronaut.nats.jetstream;
 
 import io.micronaut.context.BeanContext;
+import io.micronaut.context.BeanProvider;
 import io.micronaut.context.annotation.EachBean;
 import io.micronaut.context.annotation.Factory;
 import io.micronaut.inject.qualifiers.Qualifiers;
@@ -40,23 +41,36 @@ import java.io.IOException;
 @Factory
 public class JetStreamFactory {
 
-    private final BeanContext beanContext;
-
+    /**
+     * Creates the factory. The JetStream beans receive a provider of their connection, which they resolve only for a
+     * configuration with JetStream, so that a connection without it is not opened for them.
+     *
+     * @since 5.2.0
+     */
     @Inject
+    public JetStreamFactory() {
+    }
+
+    /**
+     * @param beanContext The bean context, not used
+     * @deprecated The JetStream beans receive a provider of their connection, use {@link #JetStreamFactory()}
+     */
+    @Deprecated(since = "5.2.0")
     public JetStreamFactory(BeanContext beanContext) {
-        this.beanContext = beanContext;
+        this();
     }
 
     /**
      * @param config The jetstream configuration
+     * @param connectionProvider The connection of the configuration, resolved only when it has JetStream
      * @return The jetstream management
      * @throws IOException in case of communication issue
      */
     @Singleton
     @EachBean(NatsConnectionFactoryConfig.class)
-    JetStreamManagement jetStreamManagement(NatsConnectionFactoryConfig config) throws IOException {
+    JetStreamManagement jetStreamManagement(NatsConnectionFactoryConfig config, BeanProvider<Connection> connectionProvider) throws IOException {
         if (config.getJetstream() != null) {
-            return getConnectionByName(config.getName()).jetStreamManagement(
+            return connection(config, connectionProvider).jetStreamManagement(
                     config.getJetstream().toJetStreamOptions());
         }
         return null;
@@ -64,25 +78,33 @@ public class JetStreamFactory {
 
     /**
      * @param config The jetstream configuration
+     * @param connectionProvider The connection of the configuration, resolved only when it has JetStream
      * @return The jetstream
      * @throws IOException           in case of communication issue
      * @throws JetStreamApiException the request had an error related to the data
      */
     @Singleton
     @EachBean(NatsConnectionFactoryConfig.class)
-    JetStream jetStream(NatsConnectionFactoryConfig config) throws IOException, JetStreamApiException {
+    JetStream jetStream(NatsConnectionFactoryConfig config, BeanProvider<Connection> connectionProvider) throws IOException, JetStreamApiException {
         if (config.getJetstream() != null) {
-            Connection connection = getConnectionByName(config.getName());
-
-            createOrUpdateStreams(config);
+            Connection connection = connection(config, connectionProvider);
+            createOrUpdateStreams(config, connection);
 
             return connection.jetStream(config.getJetstream().toJetStreamOptions());
         }
         return null;
     }
 
-    private void createOrUpdateStreams(NatsConnectionFactoryConfig config) throws IOException, JetStreamApiException {
-        final JetStreamManagement jetStreamManagement = getConnectionByName(config.getName()).jetStreamManagement(
+    /**
+     * The connection of the configuration, looked up by its name: the provider alone would give the primary
+     * connection when there is more than one.
+     */
+    private static Connection connection(NatsConnectionFactoryConfig config, BeanProvider<Connection> connectionProvider) {
+        return connectionProvider.get(Qualifiers.byName(config.getName()));
+    }
+
+    private void createOrUpdateStreams(NatsConnectionFactoryConfig config, Connection connection) throws IOException, JetStreamApiException {
+        final JetStreamManagement jetStreamManagement = connection.jetStreamManagement(
             config.getJetstream().toJetStreamOptions());
 
         // initialize the given stream configurations
@@ -113,11 +135,5 @@ public class JetStreamFactory {
         } else {
             jetStreamManagement.addStream(streamConfiguration);
         }
-    }
-
-    private Connection getConnectionByName(String connectionName) {
-        return beanContext.findBean(Connection.class, Qualifiers.byName(connectionName))
-                          .orElseThrow(() -> new IllegalStateException(
-                              "No nats connection found for " + connectionName));
     }
 }
