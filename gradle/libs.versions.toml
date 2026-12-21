@@ -5,7 +5,7 @@ micronaut-gradle-plugin = "5.1.0"
 
 awaitility = '4.3.0'
 bouncycastle = '2.73.14'
-nats = '2.26.4'
+nats = '2.27.0'
 
 micronaut-micrometer = "6.1.2"
 micronaut-reactor = "4.3.0"
