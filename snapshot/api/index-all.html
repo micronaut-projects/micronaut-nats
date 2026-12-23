@@ -253,6 +253,13 @@ fails to process Nats message.</div>
 </dl>
 <h2 class="title" id="I:E">E</h2>
 <dl class="index">
+<dt><a href="io/micronaut/nats/connect/EffectiveConnectionCondition.html" class="type-name-link" title="class in io.micronaut.nats.connect">EffectiveConnectionCondition</a> - Class in <a href="io/micronaut/nats/connect/package-summary.html">io.micronaut.nats.connect</a></dt>
+<dd>
+<div class="block">Whether the NATS connections are built without retention: outside development mode, and in development mode when
+something may change their configuration, as <a href="io/micronaut/nats/connect/RetainedConnectionCondition.html" title="class in io.micronaut.nats.connect"><code>RetainedConnectionCondition</code></a> tells.</div>
+</dd>
+<dt><a href="io/micronaut/nats/connect/EffectiveConnectionCondition.html#%3Cinit%3E()" class="member-name-link">EffectiveConnectionCondition()</a> - Constructor for class io.micronaut.nats.connect.<a href="io/micronaut/nats/connect/EffectiveConnectionCondition.html" title="class in io.micronaut.nats.connect">EffectiveConnectionCondition</a></dt>
+<dd>&nbsp;</dd>
 <dt><a href="io/micronaut/nats/connect/Mirror.html#external" class="member-name-link">external</a> - Variable in class io.micronaut.nats.connect.<a href="io/micronaut/nats/connect/Mirror.html" title="class in io.micronaut.nats.connect">Mirror</a></dt>
 <dd>&nbsp;</dd>
 <dt><a href="io/micronaut/nats/connect/NatsConnectionFactoryConfig.JetStreamConfiguration.KeyValueConfiguration.Mirror.html#external" class="member-name-link">external</a> - Variable in class io.micronaut.nats.connect.<a href="io/micronaut/nats/connect/NatsConnectionFactoryConfig.JetStreamConfiguration.KeyValueConfiguration.Mirror.html" title="class in io.micronaut.nats.connect">NatsConnectionFactoryConfig.JetStreamConfiguration.KeyValueConfiguration.Mirror</a></dt>
@@ -601,8 +608,16 @@ publishes jetstream messages.</div>
 <dd>
 <div class="block">JetStreamFactory.</div>
 </dd>
+<dt><a href="io/micronaut/nats/jetstream/JetStreamFactory.html#%3Cinit%3E()" class="member-name-link">JetStreamFactory()</a> - Constructor for class io.micronaut.nats.jetstream.<a href="io/micronaut/nats/jetstream/JetStreamFactory.html" title="class in io.micronaut.nats.jetstream">JetStreamFactory</a></dt>
+<dd>
+<div class="block">Creates the factory.</div>
+</dd>
 <dt><a href="io/micronaut/nats/jetstream/JetStreamFactory.html#%3Cinit%3E(io.micronaut.context.BeanContext)" class="member-name-link">JetStreamFactory(BeanContext)</a> - Constructor for class io.micronaut.nats.jetstream.<a href="io/micronaut/nats/jetstream/JetStreamFactory.html" title="class in io.micronaut.nats.jetstream">JetStreamFactory</a></dt>
-<dd>&nbsp;</dd>
+<dd>
+<div class="deprecation-block"><span class="deprecated-label">Deprecated.</span>
+<div class="deprecation-comment">The JetStream beans receive a provider of their connection, use <a href="io/micronaut/nats/jetstream/JetStreamFactory.html#%3Cinit%3E()"><code>JetStreamFactory()</code></a></div>
+</div>
+</dd>
 <dt><a href="io/micronaut/nats/jetstream/intercept/JetStreamIntroductionAdvice.html" class="type-name-link" title="class in io.micronaut.nats.jetstream.intercept">JetStreamIntroductionAdvice</a> - Class in <a href="io/micronaut/nats/jetstream/intercept/package-summary.html">io.micronaut.nats.jetstream.intercept</a></dt>
 <dd>
 <div class="block">Implementation of the <a href="io/micronaut/nats/jetstream/annotation/JetStreamClient.html" title="annotation interface in io.micronaut.nats.jetstream.annotation"><code>JetStreamClient</code></a> advice annotation.</div>
@@ -672,6 +687,10 @@ beans annotated with
 </dl>
 <h2 class="title" id="I:M">M</h2>
 <dl class="index">
+<dt><a href="io/micronaut/nats/connect/EffectiveConnectionCondition.html#matches(io.micronaut.context.condition.ConditionContext)" class="member-name-link">matches(ConditionContext)</a> - Method in class io.micronaut.nats.connect.<a href="io/micronaut/nats/connect/EffectiveConnectionCondition.html" title="class in io.micronaut.nats.connect">EffectiveConnectionCondition</a></dt>
+<dd>&nbsp;</dd>
+<dt><a href="io/micronaut/nats/connect/RetainedConnectionCondition.html#matches(io.micronaut.context.condition.ConditionContext)" class="member-name-link">matches(ConditionContext)</a> - Method in class io.micronaut.nats.connect.<a href="io/micronaut/nats/connect/RetainedConnectionCondition.html" title="class in io.micronaut.nats.connect">RetainedConnectionCondition</a></dt>
+<dd>&nbsp;</dd>
 <dt><a href="io/micronaut/nats/jetstream/annotation/PushConsumer.html#maxAckPending()" class="member-name-link">maxAckPending()</a> - Element in annotation interface io.micronaut.nats.jetstream.annotation.<a href="io/micronaut/nats/jetstream/annotation/PushConsumer.html" title="annotation interface in io.micronaut.nats.jetstream.annotation">PushConsumer</a></dt>
 <dd>&nbsp;</dd>
 <dt><a href="io/micronaut/nats/jetstream/annotation/PushConsumer.html#maxDeliver()" class="member-name-link">maxDeliver()</a> - Element in annotation interface io.micronaut.nats.jetstream.annotation.<a href="io/micronaut/nats/jetstream/annotation/PushConsumer.html" title="annotation interface in io.micronaut.nats.jetstream.annotation">PushConsumer</a></dt>
@@ -1158,6 +1177,12 @@ is received from the reply to queue.</div>
 <dt><a href="io/micronaut/nats/connect/NatsConnectionFactoryConfig.JetStreamConfiguration.StreamConfiguration.Republish.html#%3Cinit%3E()" class="member-name-link">Republish()</a> - Constructor for class io.micronaut.nats.connect.<a href="io/micronaut/nats/connect/NatsConnectionFactoryConfig.JetStreamConfiguration.StreamConfiguration.Republish.html" title="class in io.micronaut.nats.connect">NatsConnectionFactoryConfig.JetStreamConfiguration.StreamConfiguration.Republish</a></dt>
 <dd>&nbsp;</dd>
 <dt><a href="io/micronaut/nats/connect/Republish.html#%3Cinit%3E()" class="member-name-link">Republish()</a> - Constructor for class io.micronaut.nats.connect.<a href="io/micronaut/nats/connect/Republish.html" title="class in io.micronaut.nats.connect">Republish</a></dt>
+<dd>&nbsp;</dd>
+<dt><a href="io/micronaut/nats/connect/RetainedConnectionCondition.html" class="type-name-link" title="class in io.micronaut.nats.connect">RetainedConnectionCondition</a> - Class in <a href="io/micronaut/nats/connect/package-summary.html">io.micronaut.nats.connect</a></dt>
+<dd>
+<div class="block">Whether development mode retains the NATS connections across a restart.</div>
+</dd>
+<dt><a href="io/micronaut/nats/connect/RetainedConnectionCondition.html#%3Cinit%3E()" class="member-name-link">RetainedConnectionCondition()</a> - Constructor for class io.micronaut.nats.connect.<a href="io/micronaut/nats/connect/RetainedConnectionCondition.html" title="class in io.micronaut.nats.connect">RetainedConnectionCondition</a></dt>
 <dd>&nbsp;</dd>
 </dl>
 <h2 class="title" id="I:S">S</h2>
