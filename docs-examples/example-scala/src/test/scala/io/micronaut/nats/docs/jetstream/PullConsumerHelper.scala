@@ -23,7 +23,9 @@ class PullConsumerHelper(pullConsumerRegistry: PullConsumerRegistry): // <1>
       .build()
     val subscription = pullConsumerRegistry.newPullConsumer("events.>", pullSubscribeOptions) // <2>
 
-    val messages = subscription.fetch(2, Duration.ofSeconds(2)).asScala.toSeq // <3>
-    messages.foreach(_.ack()) // <4>
-    messages
+    try
+      val messages = subscription.fetch(2, Duration.ofSeconds(2)).asScala.toSeq // <3>
+      messages.foreach(_.ack()) // <4>
+      messages
+    finally subscription.unsubscribe()
 // end::clazz[]
