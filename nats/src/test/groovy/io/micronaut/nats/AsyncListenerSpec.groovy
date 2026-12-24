@@ -17,11 +17,15 @@ package io.micronaut.nats
 
 import io.micronaut.context.ApplicationContext
 import io.micronaut.context.annotation.Requires
+import io.micronaut.core.type.Argument
 import io.micronaut.nats.annotation.NatsListener
 import io.micronaut.nats.annotation.Subject
 import io.micronaut.nats.exception.NatsListenerException
 import io.micronaut.nats.exception.NatsListenerExceptionHandler
+import io.micronaut.nats.serdes.NatsMessageSerDes
 import io.nats.client.Connection
+import io.nats.client.Message
+import jakarta.inject.Singleton
 import spock.lang.AutoCleanup
 import spock.lang.Shared
 import spock.util.concurrent.PollingConditions
@@ -34,9 +38,10 @@ import java.util.concurrent.CopyOnWriteArrayList
 
 class AsyncListenerSpec extends AbstractNatsTest {
 
+    // each listener method keeps a thread, and there are more of them than a small machine has by default
     @Shared
     @AutoCleanup
-    ApplicationContext context = startContext()
+    ApplicationContext context = startContext("micronaut.executors.consumer.type": "fixed", "micronaut.executors.consumer.n-threads": 20)
 
     PollingConditions conditions = new PollingConditions(timeout: 5)
 
@@ -85,6 +90,14 @@ class AsyncListenerSpec extends AbstractNatsTest {
         connection.request("async-tagged", bytes("abc"), Duration.ofSeconds(3)).data == bytes("ABC")
     }
 
+    void "the serializer of a reply is told the type arguments of what the future completes with"() {
+        given:
+        Connection connection = context.getBean(Connection)
+
+        expect:
+        connection.request("async-orders", bytes("abc"), Duration.ofSeconds(3)).data == bytes("orders: abc-1, abc-2")
+    }
+
     void "a listener whose future has no value does not reply"() {
         given:
         Connection connection = context.getBean(Connection)
@@ -119,6 +132,38 @@ class AsyncListenerSpec extends AbstractNatsTest {
     static class TaggedFuture<T> extends CompletableFuture<String> {
     }
 
+    static class Order {
+        String name
+    }
+
+    static class Orders extends CompletableFuture<List<Order>> {
+    }
+
+    @Requires(property = "spec.name", value = "AsyncListenerSpec")
+    @Singleton
+    static class OrdersSerDes implements NatsMessageSerDes<List<Order>> {
+
+        @Override
+        List<Order> deserialize(Message message, Argument<List<Order>> argument) {
+            throw new UnsupportedOperationException()
+        }
+
+        @Override
+        byte[] serialize(List<Order> data) {
+            return bytes("orders: " + data*.name.join(", "))
+        }
+
+        @Override
+        boolean supports(Argument<List<Order>> type) {
+            return type.type == List && type.firstTypeVariable.map { it.type == Order }.orElse(false)
+        }
+
+        @Override
+        int getOrder() {
+            return HIGHEST_PRECEDENCE
+        }
+    }
+
     /** The type variable is what the future completes with, whatever it is called. */
     static class Reply<R> extends CompletableFuture<R> {
     }
@@ -130,7 +175,7 @@ class AsyncListenerSpec extends AbstractNatsTest {
     static class NamedAck extends Ack {
     }
 
-    private static byte[] bytes(String text) {
+    static byte[] bytes(String text) {
         text.getBytes(StandardCharsets.UTF_8)
     }
 
@@ -152,6 +197,13 @@ class AsyncListenerSpec extends AbstractNatsTest {
         @Subject("async-reply")
         CompletableFuture<String> reply(String data) {
             return CompletableFuture.supplyAsync { data.toUpperCase() }
+        }
+
+        @Subject("async-orders")
+        Orders orders(String data) {
+            Orders orders = new Orders()
+            orders.complete([new Order(name: data + "-1"), new Order(name: data + "-2")])
+            return orders
         }
 
         @Subject("async-tagged")
