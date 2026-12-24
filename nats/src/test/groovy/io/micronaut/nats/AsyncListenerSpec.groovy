@@ -77,6 +77,14 @@ class AsyncListenerSpec extends AbstractNatsTest {
         new String(connection.request("async-reply", bytes("abc"), Duration.ofSeconds(3)).data, StandardCharsets.UTF_8) == "ABC"
     }
 
+    void "the reply is what a future with a type variable of its own completes with"() {
+        given:
+        Connection connection = context.getBean(Connection)
+
+        expect:
+        connection.request("async-tagged", bytes("abc"), Duration.ofSeconds(3)).data == bytes("ABC")
+    }
+
     void "a listener whose future has no value does not reply"() {
         given:
         Connection connection = context.getBean(Connection)
@@ -104,6 +112,10 @@ class AsyncListenerSpec extends AbstractNatsTest {
         }
     }
 
+    /** The type variable is not what the future completes with. */
+    static class TaggedFuture<T> extends CompletableFuture<String> {
+    }
+
     private static byte[] bytes(String text) {
         text.getBytes(StandardCharsets.UTF_8)
     }
@@ -126,6 +138,13 @@ class AsyncListenerSpec extends AbstractNatsTest {
         @Subject("async-reply")
         CompletableFuture<String> reply(String data) {
             return CompletableFuture.supplyAsync { data.toUpperCase() }
+        }
+
+        @Subject("async-tagged")
+        TaggedFuture<Void> tagged(String data) {
+            TaggedFuture<Void> future = new TaggedFuture<>()
+            future.complete(data.toUpperCase())
+            return future
         }
 
         @Subject("async-void")

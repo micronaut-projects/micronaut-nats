@@ -129,7 +129,7 @@ public class NatsConsumerAdvice implements ExecutableMethodProcessor<Subject>, A
         Class<Object> beanType = (Class<Object>) beanDefinition.getBeanType();
 
         Argument<?> resultType = ListenerResults.resultType(method.getReturnType());
-        boolean isVoid = resultType.getType() == Void.class || resultType.getType() == void.class;
+        boolean isVoid = resultType != null && (resultType.getType() == Void.class || resultType.getType() == void.class);
 
         Object bean = beanContext.findBean(beanType, qualifier).orElseThrow(
             () -> new MessageListenerException(
@@ -172,8 +172,9 @@ public class NatsConsumerAdvice implements ExecutableMethodProcessor<Subject>, A
                     if (!isVoid && StringUtils.isNotEmpty(msg.getReplyTo())) {
                         byte[] converted = null;
                         if (returnedValue != null) {
+                            Argument<?> replyType = resultType != null ? resultType : Argument.of(returnedValue.getClass());
                             NatsMessageSerDes<Object> serDes =
-                                serDesRegistry.findSerdes(resultType)
+                                serDesRegistry.findSerdes(replyType)
                                               .map(NatsMessageSerDes.class::cast)
                                               .orElseThrow(() -> new NatsListenerException(
                                                   String.format(

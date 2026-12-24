@@ -20,6 +20,7 @@ import io.micronaut.core.type.Argument;
 import io.micronaut.core.type.ReturnType;
 import org.jspecify.annotations.Nullable;
 
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionStage;
 import java.util.concurrent.ExecutionException;
 
@@ -62,13 +63,18 @@ public final class ListenerResults {
 
     /**
      * @param returnType The return type of a listener
-     * @return The type of its result, which for an asynchronous one is what the stage completes with
+     * @return The type of its result, which for an asynchronous one is what the stage completes with, or {@code null}
+     * if the return type doesn't tell: a subtype of {@link CompletionStage} can have type variables of its own
      */
-    public static Argument<?> resultType(ReturnType<?> returnType) {
-        if (returnType.isAsync()) {
-            return returnType.getFirstTypeVariable().orElse(Argument.OBJECT_ARGUMENT);
+    public static @Nullable Argument<?> resultType(ReturnType<?> returnType) {
+        if (!returnType.isAsync()) {
+            return returnType.asArgument();
         }
-        return returnType.asArgument();
+        Class<?> type = returnType.getType();
+        if (type == CompletionStage.class || type == CompletableFuture.class) {
+            return returnType.getFirstTypeVariable().orElse(null);
+        }
+        return null;
     }
 
     /**
