@@ -11,6 +11,9 @@ micronaut-micrometer = "6.1.2"
 micronaut-reactor = "4.3.0"
 micronaut-rxjava3 = "4.1.0"
 micronaut-serde = "3.2.6"
+micronaut-scala = "1.0.0-M3"
+# The compiler plugin of Micronaut Scala is published once per Scala version, so this must be a version it supports
+scala = "3.9.0"
 
 [libraries]
 # Core
@@ -25,6 +28,8 @@ micronaut-reactor = { module = 'io.micronaut.reactor:micronaut-reactor-bom', ver
 micronaut-rxjava3 = { module = 'io.micronaut.rxjava3:micronaut-rxjava3', version.ref = "micronaut-rxjava3"}
 micronaut-serde = { module = "io.micronaut.serde:micronaut-serde-bom", version.ref = "micronaut-serde" }
 testcontainers = { module = "org.testcontainers:testcontainers" }
+micronaut-runtime-scala = { module = "io.micronaut.scala:micronaut-runtime-scala", version.ref = "micronaut-scala" }
+scala3-library = { module = "org.scala-lang:scala3-library_3", version.ref = "scala" }
 
 gradle-micronaut = { module = "io.micronaut.gradle:micronaut-gradle-plugin", version.ref = "micronaut-gradle-plugin" }
 

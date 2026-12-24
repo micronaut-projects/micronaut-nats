@@ -1,0 +1,21 @@
+plugins {
+    id 'io.micronaut.build.internal.nats-examples'
+    id 'scala'
+}
+
+def scalaVersion = libs.versions.scala.get()
+
+dependencies {
+    // The compiler plugin does the work of the annotation processor. It is published once per full Scala version.
+    scalaCompilerPlugins "io.micronaut.scala:micronaut-inject-scala_${scalaVersion}:${libs.versions.micronaut.scala.get()}"
+
+    testImplementation libs.scala3.library
+    testImplementation(projects.testSuiteNatsUtils)
+    testRuntimeOnly libs.micronaut.runtime.scala
+}
+
+tasks.withType(ScalaCompile).configureEach {
+    // Without this Gradle asks for Java 8 bytecode, which Scala 3.9 rejects
+    scalaCompileOptions.additionalParameters.add('-release:25')
+    scalaCompileOptions.forkOptions.jvmArgs.add('--add-modules=java.compiler')
+}
