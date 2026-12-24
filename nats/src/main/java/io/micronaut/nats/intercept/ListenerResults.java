@@ -84,7 +84,14 @@ public final class ListenerResults {
         Class<?> type = returnType.getType();
         Map<String, Argument<?>> variables = returnType.getTypeVariables();
         while (type != CompletableFuture.class && type != CompletionStage.class) {
-            if (!(stageSupertype(type) instanceof ParameterizedType supertype)) {
+            Type stage = stageSupertype(type);
+            if (stage instanceof Class<?> plain) {
+                // it has no type variables, and extends one that has
+                type = plain;
+                variables = Map.of();
+                continue;
+            }
+            if (!(stage instanceof ParameterizedType supertype)) {
                 return null;
             }
             type = (Class<?>) supertype.getRawType();
