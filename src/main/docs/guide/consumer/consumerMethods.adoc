@@ -4,7 +4,7 @@ All methods that consume messages from NATS must meet the following conditions:
 * The method must be annotated with ann:nats.annotation.Subject[].
 
 [.lang-typescript]
-IMPORTANT: Do not make a listener method `async`. The listener is done when the method returns: a failure after an `await` does not reach the exception handler, and a JetStream message is acknowledged regardless.
+IMPORTANT: Do not make a listener method `async`. The listener is done when the method returns: a failure after an `await` does not reach the exception handler, and a JetStream message that is acknowledged automatically is acknowledged regardless. If the listener has to wait for something, call an API that blocks, in a method that is not `async` and is annotated with `@ExecuteOn(TaskExecutors.BLOCKING)`: it runs on a thread that may block, and a failure is handled as described in this guide.
 
 [.lang-java.lang-kotlin.lang-groovy.lang-python]
 NOTE: In order for all of the functionality to work as `designed` in this guide your classes must be compiled with the parameters flag set to `true`.

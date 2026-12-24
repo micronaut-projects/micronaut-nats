@@ -42,7 +42,7 @@ export class ProductInfoSerDes implements NatsMessageSerDes.Required<ProductInfo
     }
 
     supports(argument: Argument<ProductInfo>): boolean { // <6>
-        return argument.isAssignableFrom(ProductInfo);
+        return argument.equalsType(Argument.of(ProductInfo));
     }
 }
 // end::clazz[]

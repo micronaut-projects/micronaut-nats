@@ -13,7 +13,7 @@ snippet::io.micronaut.nats.docs.jetstream.PullConsumerHelper[tags="imports,clazz
 
 [.lang-typescript]
 ****
-TypeScript cannot call the methods that `PullSubscribeOptions.Builder` inherits, such as `stream` and `configuration`, because the class that declares them is not public. The example therefore uses the default options, with which the client looks up the stream of the subject.
+TypeScript cannot call the methods that `PullSubscribeOptions.Builder` inherits, such as `stream` and `configuration`, because the class that declares them is not public. The example therefore creates the consumer first, and then binds the subscription to it.
 
 A pull consumer waits for the server and must not hold up an event loop. Call `pullMessages` from a method that Micronaut runs on an executor, such as a route annotated with `@ExecuteOn(TaskExecutors.BLOCKING)`.
 ****
