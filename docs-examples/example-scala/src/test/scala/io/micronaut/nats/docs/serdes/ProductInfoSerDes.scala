@@ -35,5 +35,5 @@ class ProductInfoSerDes(conversionService: ConversionService) // <3>
     else s"${data.size.orNull}|${data.count}|${data.isSealed}".getBytes(UTF_8)
 
   override def supports(argument: Argument[ProductInfo]): Boolean = // <6>
-    argument.getType.isAssignableFrom(classOf[ProductInfo])
+    argument.getType == classOf[ProductInfo]
 // end::clazz[]
