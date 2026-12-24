@@ -25,6 +25,7 @@ import org.jspecify.annotations.Nullable;
 import io.micronaut.core.bind.BoundExecutable;
 import io.micronaut.core.bind.DefaultExecutableBinder;
 import io.micronaut.core.naming.NameUtils;
+import io.micronaut.core.type.Argument;
 import io.micronaut.core.util.ArgumentUtils;
 import io.micronaut.core.util.StringUtils;
 import io.micronaut.inject.BeanDefinition;
@@ -127,8 +128,8 @@ public class NatsConsumerAdvice implements ExecutableMethodProcessor<Subject>, A
 
         Class<Object> beanType = (Class<Object>) beanDefinition.getBeanType();
 
-        Class<?> returnTypeClass = method.getReturnType().getType();
-        boolean isVoid = returnTypeClass == Void.class || returnTypeClass == void.class;
+        Argument<?> resultType = ListenerResults.resultType(method.getReturnType());
+        boolean isVoid = resultType.getType() == Void.class || resultType.getType() == void.class;
 
         Object bean = beanContext.findBean(beanType, qualifier).orElseThrow(
             () -> new MessageListenerException(
@@ -167,12 +168,12 @@ public class NatsConsumerAdvice implements ExecutableMethodProcessor<Subject>, A
 
             if (boundExecutable != null) {
                 try {
-                    Object returnedValue = boundExecutable.invoke(bean);
+                    Object returnedValue = ListenerResults.await(boundExecutable.invoke(bean));
                     if (!isVoid && StringUtils.isNotEmpty(msg.getReplyTo())) {
                         byte[] converted = null;
                         if (returnedValue != null) {
                             NatsMessageSerDes<Object> serDes =
-                                serDesRegistry.findSerdes(method.getReturnType().asArgument())
+                                serDesRegistry.findSerdes(resultType)
                                               .map(NatsMessageSerDes.class::cast)
                                               .orElseThrow(() -> new NatsListenerException(
                                                   String.format(

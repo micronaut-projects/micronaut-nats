@@ -2,3 +2,6 @@ For this project, you can find a list of releases (with release notes) here:
 
 https://github.com/{githubSlug}/releases[https://github.com/{githubSlug}/releases]
 
+== 5.2.0
+
+Listener methods that return a `CompletionStage` are waited for: the next message is delivered, a JetStream message is acknowledged and a reply is sent once the stage is complete. Before, the stage was ignored. A method that shouldn't be waited for has to return `void`.
