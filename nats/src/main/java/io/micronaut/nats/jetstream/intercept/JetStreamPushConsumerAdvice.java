@@ -43,6 +43,7 @@ import io.micronaut.messaging.exceptions.MessageListenerException;
 import io.micronaut.nats.annotation.NatsConnection;
 import io.micronaut.nats.annotation.Subject;
 import io.micronaut.nats.bind.NatsBinderRegistry;
+import io.micronaut.nats.intercept.ListenerResults;
 import io.micronaut.nats.intercept.StaticConsumerState;
 import io.micronaut.nats.jetstream.PushConsumerRegistry;
 import io.micronaut.nats.jetstream.annotation.JetStreamListener;
@@ -192,8 +193,12 @@ public class JetStreamPushConsumerAdvice
             try {
                 BoundExecutable boundExecutable = binder.bind(method, binderRegistry, msg);
                 if (boundExecutable != null) {
-                    boundExecutable.invoke(bean);
+                    ListenerResults.await(boundExecutable.invoke(bean));
                 }
+            } catch (ListenerResults.StoppedException e) {
+                handleException(new JetStreamListenerException(e.getMessage(), e, bean, msg));
+                // not swallowed, as the message would be acknowledged: it is delivered again
+                throw e;
             } catch (Exception e) {
                 handleException(new JetStreamListenerException(
                         "An error occurred binding the message to the method", e, bean, msg));
