@@ -21,7 +21,7 @@ export abstract class ProductClient {
     @Subject("product")
     sendWithSize(@MessageHeader productSize: string | null, // <3>
                  @MessageHeader("x-product-count") count: long,
-                 data: bytes): Promise<void> { return provided(); }
+                 @MessageBody data: bytes): Promise<void> { return provided(); }
 
     @Subject("products")
     @MessageHeader({ name: "x-product-count", value: "20" })

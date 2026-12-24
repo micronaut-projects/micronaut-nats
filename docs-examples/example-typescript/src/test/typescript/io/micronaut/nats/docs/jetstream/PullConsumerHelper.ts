@@ -1,23 +1,23 @@
 import { Requires } from "java:io.micronaut.context.annotation";
 // tag::imports[]
 import { PullConsumerRegistry } from "java:io.micronaut.nats.jetstream";
-import { JetStreamManagement, Message, PullSubscribeOptions } from "java:io.nats.client";
+import { JetStream, Message, PullSubscribeOptions } from "java:io.nats.client";
 import { ConsumerConfiguration } from "java:io.nats.client.api";
 import { Singleton } from "java:jakarta.inject";
 import { Duration } from "java:java.time";
 // end::imports[]
 
-@Requires({ property: "spec.name", value: "JetstreamTest" })
+@Requires({ property: "spec.name", pattern: "JetstreamTest|FirstPullTest" })
 // tag::clazz[]
 @Singleton
 export class PullConsumerHelper {
 
     constructor(private readonly pullConsumerRegistry: PullConsumerRegistry, // <1>
-                private readonly jetStreamManagement: JetStreamManagement) {
+                private readonly jetStream: JetStream) {
     }
 
     pullMessages(): Message[] {
-        this.jetStreamManagement.addOrUpdateConsumer("events",
+        this.jetStream.getStreamContext("events").createOrUpdateConsumer(
             ConsumerConfiguration.builder()
                 .durable("pull-consumer")
                 .filterSubject("events.>")

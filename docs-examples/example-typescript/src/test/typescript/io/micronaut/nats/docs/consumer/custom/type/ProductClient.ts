@@ -1,6 +1,6 @@
 import { Requires } from "java:io.micronaut.context.annotation";
 // tag::imports[]
-import { MessageHeader } from "java:io.micronaut.messaging.annotation";
+import { MessageBody, MessageHeader } from "java:io.micronaut.messaging.annotation";
 import { NatsClient, Subject } from "java:io.micronaut.nats.annotation";
 import { provided, type bytes, type long } from "micronaut";
 // end::imports[]
@@ -20,6 +20,6 @@ export abstract class ProductClient {
     @Subject("product")
     sendWithSize(@MessageHeader productSize: string | null, // <3>
                  @MessageHeader("x-product-count") count: long,
-                 data: bytes): Promise<void> { return provided(); }
+                 @MessageBody data: bytes): Promise<void> { return provided(); }
 }
 // end::clazz[]
