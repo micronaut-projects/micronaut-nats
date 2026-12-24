@@ -14,6 +14,9 @@ snippet::io.micronaut.nats.docs.quickstart.ProductClient[tags="imports,clazz", p
 <2> The ann:nats.annotation.Subject[] annotation indicates which subject the `Message` should be published to
 <3> It is also possible for the subject to be dynamic by making it a method argument
 
+[.lang-typescript]
+NOTE: The client is an abstract class whose methods return `provided()`; Micronaut generates the implementation. Declare the methods to return a `Promise` and `await` them, so that a failed publish is thrown.
+
 At compile time Micronaut will produce an implementation of the above interface. You can retrieve an instance of `ProductClient` either by looking up the bean from the api:context.ApplicationContext[] or by injecting the bean with `@Inject`:
 
 snippet::io.micronaut.nats.docs.quickstart.QuickstartSpec[tags="producer", indent=0, project-base="docs-examples/example"]
@@ -30,3 +33,6 @@ snippet::io.micronaut.nats.docs.quickstart.ProductListener[tags="imports,clazz",
 <1> The ann:nats.annotation.NatsListener[] is used to designate this class as a listener.
 <2> The ann:nats.annotation.Subject[] annotation is again used to indicate which subject to subscribe to.
 <3> The `receive` method defines one argument, which will receive the value.
+
+[.lang-typescript]
+NOTE: Each event loop has its own instance of a bean, and any of them can receive a message. A listener that keeps what it receives in a field needs `@OneObject`, as here. A listener that keeps no state does not.
