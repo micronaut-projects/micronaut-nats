@@ -20,19 +20,19 @@ class ProductInfoSerDes(conversionService: ConversionService) // <3>
   extends NatsMessageSerDes[ProductInfo]: // <2>
 
   override def deserialize(message: Message, argument: Argument[ProductInfo]): ProductInfo = // <4>
-    String(message.getData, UTF_8).split('|') match
-      case Array(size, rawCount, rawSealed) =>
+    String(message.getData, UTF_8).split("\\|", 3).toList match
+      case rawCount :: rawSealed :: size =>
         val productInfo =
           for
             count <- conversionService.convert(rawCount, classOf[Long]).toScala
             isSealed <- conversionService.convert(rawSealed, classOf[Boolean]).toScala
-          yield ProductInfo(Option(size).filter(_ != "null"), count, isSealed)
+          yield ProductInfo(size.headOption, count, isSealed)
         productInfo.orNull
       case _ => null
 
   override def serialize(@Nullable data: ProductInfo): Array[Byte] = // <5>
     if data == null then null
-    else s"${data.size.orNull}|${data.count}|${data.isSealed}".getBytes(UTF_8)
+    else (List(data.count, data.isSealed) ++ data.size).mkString("|").getBytes(UTF_8)
 
   override def supports(argument: Argument[ProductInfo]): Boolean = // <6>
     argument.getType == classOf[ProductInfo]
