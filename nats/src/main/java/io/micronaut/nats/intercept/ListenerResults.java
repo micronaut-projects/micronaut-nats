@@ -20,6 +20,11 @@ import io.micronaut.core.type.Argument;
 import io.micronaut.core.type.ReturnType;
 import org.jspecify.annotations.Nullable;
 
+import java.lang.reflect.ParameterizedType;
+import java.lang.reflect.Type;
+import java.lang.reflect.TypeVariable;
+import java.util.HashMap;
+import java.util.Map;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionStage;
 import java.util.concurrent.ExecutionException;
@@ -64,15 +69,53 @@ public final class ListenerResults {
     /**
      * @param returnType The return type of a listener
      * @return The type of its result, which for an asynchronous one is what the stage completes with, or {@code null}
-     * if the return type doesn't tell: a subtype of {@link CompletionStage} can have type variables of its own
+     * if the return type doesn't tell
      */
     public static @Nullable Argument<?> resultType(ReturnType<?> returnType) {
-        if (!returnType.isAsync()) {
-            return returnType.asArgument();
-        }
+        return returnType.isAsync() ? completesWith(returnType) : returnType.asArgument();
+    }
+
+    /**
+     * @param returnType The return type of an asynchronous method
+     * @return What its stage completes with, or {@code null} if the type doesn't tell. A subtype of
+     * {@link CompletionStage} can have type variables of its own, so what it says of the one of the stage is followed.
+     */
+    private static @Nullable Argument<?> completesWith(ReturnType<?> returnType) {
         Class<?> type = returnType.getType();
-        if (type == CompletionStage.class || type == CompletableFuture.class) {
-            return returnType.getFirstTypeVariable().orElse(null);
+        Map<String, Argument<?>> variables = returnType.getTypeVariables();
+        while (type != CompletableFuture.class && type != CompletionStage.class) {
+            if (!(stageSupertype(type) instanceof ParameterizedType supertype)) {
+                return null;
+            }
+            type = (Class<?>) supertype.getRawType();
+            Type[] arguments = supertype.getActualTypeArguments();
+            Map<String, Argument<?>> declared = new HashMap<>();
+            for (int i = 0; i < arguments.length; i++) {
+                Argument<?> argument = null;
+                if (arguments[i] instanceof Class<?> known) {
+                    argument = Argument.of(known);
+                } else if (arguments[i] instanceof TypeVariable<?> variable) {
+                    argument = variables.get(variable.getName());
+                }
+                if (argument != null) {
+                    declared.put(type.getTypeParameters()[i].getName(), argument);
+                }
+            }
+            variables = declared;
+        }
+        return variables.get("T");
+    }
+
+    private static @Nullable Type stageSupertype(Class<?> type) {
+        Class<?> superclass = type.getSuperclass();
+        if (superclass != null && CompletionStage.class.isAssignableFrom(superclass)) {
+            return type.getGenericSuperclass();
+        }
+        for (Type implemented : type.getGenericInterfaces()) {
+            Type raw = implemented instanceof ParameterizedType parameterized ? parameterized.getRawType() : implemented;
+            if (raw instanceof Class<?> known && CompletionStage.class.isAssignableFrom(known)) {
+                return implemented;
+            }
         }
         return null;
     }

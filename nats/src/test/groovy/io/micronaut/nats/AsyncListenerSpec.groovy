@@ -91,8 +91,11 @@ class AsyncListenerSpec extends AbstractNatsTest {
         AsyncConsumer consumer = context.getBean(AsyncConsumer)
 
         expect:
-        connection.request("async-void", bytes("abc"), Duration.ofMillis(500)) == null
-        consumer.withoutReply == ["abc"]
+        connection.request(subject, bytes(subject), Duration.ofMillis(500)) == null
+        consumer.withoutReply.contains(subject)
+
+        where:
+        subject << ["async-void", "async-void-subtype"]
     }
 
     void "a future that fails is handled as an exception of the listener"() {
@@ -114,6 +117,10 @@ class AsyncListenerSpec extends AbstractNatsTest {
 
     /** The type variable is not what the future completes with. */
     static class TaggedFuture<T> extends CompletableFuture<String> {
+    }
+
+    /** The type variable is what the future completes with, whatever it is called. */
+    static class Reply<R> extends CompletableFuture<R> {
     }
 
     private static byte[] bytes(String text) {
@@ -150,6 +157,14 @@ class AsyncListenerSpec extends AbstractNatsTest {
         @Subject("async-void")
         CompletionStage<Void> withoutReply(String data) {
             return CompletableFuture.runAsync { withoutReply.add(data) }
+        }
+
+        @Subject("async-void-subtype")
+        Reply<Void> withoutReplyOfSubtype(String data) {
+            withoutReply.add(data)
+            Reply<Void> reply = new Reply<>()
+            reply.complete(null)
+            return reply
         }
 
         @Subject("async-failure")
