@@ -4,9 +4,12 @@ import io.micronaut.context.annotation.Property
 import io.micronaut.nats.docs.NatsTest
 import io.micronaut.test.extensions.junit5.annotation.MicronautTest
 import org.awaitility.Awaitility.await
+import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.{Test, TestInstance}
 
 import java.util.concurrent.TimeUnit.SECONDS
+
+import scala.jdk.CollectionConverters.*
 
 @MicronautTest
 @Property(name = "spec.name", value = "SIDSpec")
@@ -22,3 +25,5 @@ class SIDSpec extends NatsTest:
     // end::producer[]
 
     await().atMost(60, SECONDS).until(() => productListener.messages.size == 3)
+    // one subscription received all three messages, so the listener was given its id and not their bodies
+    assertEquals(1, productListener.messages.asScala.toSet.size)
