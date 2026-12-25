@@ -8,8 +8,17 @@ The "client side" in this case starts by publishing a message. A consumer somewh
 
 snippet::io.micronaut.nats.docs.rpc.ProductClient[tags="imports,clazz", project-base="docs-examples/example"]
 
+[.lang-java.lang-kotlin.lang-groovy.lang-python]
+--
 <1> The send method is blocking and will return when the response is received.
 <2> The sendReactive method returns a reactive type that will complete when the response is received. Reactive methods will be executed on the IO thread pool.
+--
+
+[.lang-typescript]
+--
+<1> The `send` method returns a `Mono`: `await` it to get the response. A method that waits for a response cannot return a `Promise`.
+<2> The `sendReactive` method returns an `AsyncIterable`: read the response with `for await`.
+--
 
 IMPORTANT: In order for the publisher to assume RPC should be used instead of just completing when the publish is confirmed, the data type must *not* be `Void`. In both cases above, the data type is `String`.
 
@@ -25,3 +34,6 @@ snippet::io.micronaut.nats.docs.rpc.ProductListener[tags="imports,clazz", projec
 NOTE: If the reply publish fails for any reason, the original message will be rejected.
 
 IMPORTANT: RPC consumer methods must never return a reactive type. Because the resulting publish needs to occur on the same thread and only a single item can be emitted, there is no value in doing so.
+
+[.lang-typescript]
+IMPORTANT: An RPC consumer method must not be `async` either: no response is sent for a `Promise`.
