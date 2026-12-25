@@ -5,3 +5,11 @@ All methods that consume messages from NATS must meet the following conditions:
 
 NOTE: In order for all of the functionality to work as `designed` in this guide your classes must be compiled with the parameters flag set to `true`.
 If your application was created with the Micronaut CLI, then that has already been configured for you.
+
+== Asynchronous Methods
+
+A method can return a `CompletionStage`, such as a `CompletableFuture`. It is waited for on the thread that delivers the messages, so the next message is delivered once the stage is complete, as with a method that blocks. What the stage completes with is the result of the method, and a stage that fails is handled as an exception that the method throws.
+
+To go on with the next message without waiting, return `void`.
+
+NOTE: With `use-dispatcher-with-executor` the messages are handled on the threads of an executor, several at a time. A thread waits for the stage of its own message only.
