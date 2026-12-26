@@ -18,7 +18,7 @@ To inject your own argument binding behavior, it is as simple as registering a b
 
 ==== Annotation Binding
 
-A custom annotation can be created to bind consumer arguments. A custom binder can then be created to use that annotation and the link:{apinats}/io/nats/client/Message.html[Message] to supply a value for the argument. The value may in fact come from anywhere, however for the purposes of this documentation, the replyTo in the message is used.
+A custom annotation can be created to bind consumer arguments. A custom binder can then be created to use that annotation and the link:{apinats}/io/nats/client/Message.html[Message] to supply a value for the argument. The value may in fact come from anywhere, however for the purposes of this documentation, the subscription ID of the message is used.
 
 snippet::io.micronaut.nats.docs.consumer.custom.annotation.SID[tags="imports,clazz", project-base="docs-examples/example"]
 
@@ -29,8 +29,8 @@ snippet::io.micronaut.nats.docs.consumer.custom.annotation.SIDAnnotationBinder[t
 <1> The class is made a bean by annotating with `@Singleton`.
 <2> The custom annotation is used as the generic type for the interface.
 <3> The conversion service is injected into the instance.
-<4> The replyTo is retrieved from the message state.
-<5> The replyTo is converted to the argument type.
+<4> The subscription ID is retrieved from the message state.
+<5> The subscription ID is converted to the argument type.
 
 The annotation can now be used on the argument in a consumer method.
 
