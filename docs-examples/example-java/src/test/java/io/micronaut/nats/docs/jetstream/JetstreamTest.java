@@ -15,9 +15,11 @@ import java.util.Map;
 
 import static java.util.concurrent.TimeUnit.SECONDS;
 import static org.awaitility.Awaitility.await;
+import static org.junit.jupiter.api.Assertions.assertEquals;
 
 @MicronautTest
 @Property(name = "spec.name", value = "JetstreamTest")
+@Property(name = "nats.default.jetstream.streams.events.consumers.order-processor.ack-wait", value = "30s")
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
 class JetstreamTest implements TestPropertyProvider {
 
@@ -47,7 +49,8 @@ class JetstreamTest implements TestPropertyProvider {
     }
 
     @Test
-    void pullConsumer(ProductClient productClient, PullConsumerHelper pullConsumerHelper) {
+    void pullConsumer(ProductClient productClient, PullConsumerHelper pullConsumerHelper,
+                      ConsumerContextHelper consumerContextHelper) throws Exception {
         PublishAck pa = productClient.send("events.three", "ghi".getBytes(StandardCharsets.UTF_8),
             PublishOptions.builder()
                 .messageId("id00001")
@@ -64,6 +67,7 @@ class JetstreamTest implements TestPropertyProvider {
         await().atMost(60, SECONDS).until(() ->
             pullConsumerHelper.pullMessages().size() == 2
         );
+        assertEquals(2, consumerContextHelper.fetchMessages().size());
     }
 
     @Override

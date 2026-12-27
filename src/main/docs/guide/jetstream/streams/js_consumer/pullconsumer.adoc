@@ -10,3 +10,36 @@ snippet::io.micronaut.nats.docs.jetstream.PullConsumerHelper[tags="imports,clazz
 <2> Create a new link:{apinats}/io/nats/client/JetStreamSubscription.html[JetStreamSubscription] with the `subjects` you want to subscribe to and the necessary link:{apinats}/io/nats/client/PullSubscribeOptions.html[PullSubscribeOptions].
 <3> Fetch the messages from the subscription.
 <4> Acknowledge the fetched messages.
+
+=== Injecting a declared consumer
+
+A consumer declared in the stream configuration can be injected by its name, and used with the simplified JetStream API of jnats:
+
+[configuration]
+----
+nats:
+  default:
+    jetstream:
+      streams:
+        events:
+          subjects:
+            - events.>
+          consumers:
+            order-processor:
+              ack-wait: 30s
+              max-deliver: 5
+----
+
+snippet::io.micronaut.nats.docs.jetstream.ConsumerContextHelper[tags="imports,clazz", indent=0, project-base="docs-examples/example"]
+
+<1> The link:{apinats}/io/nats/client/ConsumerContext.html[ConsumerContext] of the consumer `order-processor`. An ordered consumer is injected as an link:{apinats}/io/nats/client/OrderedConsumerContext.html[OrderedConsumerContext]
+<2> Fetch the messages of the consumer
+<3> Acknowledge the fetched messages
+
+api:nats.jetstream.annotation.JetStreamConsumer[] needs the `stream` only when the name is declared for more than one stream, or when the consumer is not declared at all. Such a consumer has to exist on the server, it is never created by an injection:
+
+[source,java]
+----
+OrderService(@JetStreamConsumer(value = "order-processor", stream = "orders") ConsumerContext consumerContext) {
+}
+----

@@ -21,10 +21,15 @@ import io.micronaut.context.annotation.EachProperty;
 import io.micronaut.context.annotation.Parameter;
 import io.micronaut.context.annotation.Requires;
 import io.micronaut.core.annotation.Experimental;
+import io.micronaut.core.convert.ConversionService;
 import org.jspecify.annotations.Nullable;
 import io.nats.client.JetStreamOptions;
 import io.nats.client.Nats;
 import io.nats.client.Options;
+import io.nats.client.api.AckPolicy;
+import io.nats.client.api.DeliverPolicy;
+import io.nats.client.api.PriorityPolicy;
+import io.nats.client.api.ReplayPolicy;
 
 import javax.net.ssl.KeyManager;
 import javax.net.ssl.KeyManagerFactory;
@@ -40,6 +45,7 @@ import java.security.SecureRandom;
 import java.security.cert.CertificateFactory;
 import java.security.cert.X509Certificate;
 import java.time.Duration;
+import java.time.ZonedDateTime;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
@@ -671,7 +677,7 @@ public class NatsConnectionFactoryConfig {
         @EachProperty(value = "streams")
         public static class StreamConfiguration {
 
-            private final String name;
+            private String name;
             @ConfigurationBuilder(prefixes = "", excludes = {"addSubjects", "addSources", "addSource", "name", "subjects", "build", "placement", "subjectTransform", "republish", "mirror", "sources", "consumerLimits"})
             private io.nats.client.api.StreamConfiguration.Builder builder = io.nats.client.api.StreamConfiguration.builder();
             private List<String> subjects;
@@ -690,8 +696,51 @@ public class NatsConnectionFactoryConfig {
 
             private ConsumerLimits consumerLimits;
 
+            private List<ConsumerConfiguration> consumers = new ArrayList<>();
+
             public StreamConfiguration(@Parameter String name) {
                 this.name = name;
+            }
+
+            /**
+             * get the name of the stream.
+             *
+             * @return the name of the stream
+             * @since 5.2.0
+             */
+            public String getName() {
+                return name;
+            }
+
+            /**
+             * set the name of the stream. Defaults to the key of the configuration entry, which is normalised to
+             * kebab case.
+             *
+             * @param name the name of the stream
+             * @since 5.2.0
+             */
+            public void setName(String name) {
+                this.name = name;
+            }
+
+            /**
+             * get the consumer configurations of the stream.
+             *
+             * @return the consumer configurations
+             * @since 5.2.0
+             */
+            public List<ConsumerConfiguration> getConsumers() {
+                return consumers;
+            }
+
+            /**
+             * set the consumer configurations of the stream.
+             *
+             * @param consumers the consumer configurations
+             * @since 5.2.0
+             */
+            public void setConsumers(List<ConsumerConfiguration> consumers) {
+                this.consumers = consumers;
             }
 
             /**
@@ -825,6 +874,232 @@ public class NatsConnectionFactoryConfig {
              */
             public void setConsumerLimits(ConsumerLimits consumerLimits) {
                 this.consumerLimits = consumerLimits;
+            }
+
+            /**
+             * Manages a single consumer of a stream.
+             *
+             * @author Joachim Grimm
+             * @since 5.2.0
+             */
+            @EachProperty(value = "consumers")
+            public static class ConsumerConfiguration {
+
+                private String name;
+
+                private boolean createOrUpdate = true;
+
+                private boolean ordered;
+
+                @ConfigurationBuilder(prefixes = "", excludes = {
+                    "durable", "name", "json", "jsonValue", "build", "buildPushSubscribeOptions", "buildPullSubscribeOptions",
+                    "deliverSubject", "deliverGroup", "flowControl", "idleHeartbeat", "rateLimit",
+                    "deliverPolicy", "ackPolicy", "replayPolicy", "priorityPolicy",
+                    "ackWait", "maxExpires", "inactiveThreshold", "priorityTimeout", "backoff", "startTime", "pauseUntil",
+                    "filterSubjects", "priorityGroups"})
+                private io.nats.client.api.ConsumerConfiguration.Builder builder = io.nats.client.api.ConsumerConfiguration.builder();
+
+                /**
+                 * @param name The key of the configuration entry
+                 * @since 5.2.0
+                 */
+                public ConsumerConfiguration(@Parameter String name) {
+                    this.name = name;
+                }
+
+                /**
+                 * get the consumer configuration builder.
+                 *
+                 * @return consumer configuration builder
+                 * @since 5.2.0
+                 */
+                public io.nats.client.api.ConsumerConfiguration.Builder getBuilder() {
+                    return builder;
+                }
+
+                /**
+                 * return the configuration as {@link io.nats.client.api.ConsumerConfiguration}, a durable consumer
+                 * unless it is ordered.
+                 *
+                 * @return nats consumer configuration
+                 * @since 5.2.0
+                 */
+                public io.nats.client.api.ConsumerConfiguration toConsumerConfiguration() {
+                    io.nats.client.api.ConsumerConfiguration configuration = builder.build();
+                    if (ordered) {
+                        return configuration;
+                    }
+                    return io.nats.client.api.ConsumerConfiguration.builder(configuration)
+                        .durable(name)
+                        .build();
+                }
+
+                /**
+                 * get the name of the consumer.
+                 *
+                 * @return the durable name of the consumer, for an ordered consumer the name it is injected by
+                 * @since 5.2.0
+                 */
+                public String getName() {
+                    return name;
+                }
+
+                /**
+                 * set the name of the consumer. Defaults to the key of the configuration entry, which is normalised to
+                 * kebab case.
+                 *
+                 * @param name the name of the consumer
+                 * @since 5.2.0
+                 */
+                public void setName(String name) {
+                    this.name = name;
+                }
+
+                /**
+                 * create or update the consumer during startup.
+                 *
+                 * @return true, if the consumer should be created or updated
+                 * @since 5.2.0
+                 */
+                public boolean isCreateOrUpdate() {
+                    return createOrUpdate;
+                }
+
+                /**
+                 * create or update the consumer during startup.
+                 *
+                 * @param createOrUpdate true to create or update the consumer during startup
+                 * @since 5.2.0
+                 */
+                public void setCreateOrUpdate(boolean createOrUpdate) {
+                    this.createOrUpdate = createOrUpdate;
+                }
+
+                /**
+                 * whether this is an ordered consumer.
+                 *
+                 * @return true, if the consumer is ordered
+                 * @since 5.2.0
+                 */
+                public boolean isOrdered() {
+                    return ordered;
+                }
+
+                /**
+                 * declare an ordered consumer.
+                 *
+                 * @param ordered true for an ordered consumer
+                 * @since 5.2.0
+                 */
+                public void setOrdered(boolean ordered) {
+                    this.ordered = ordered;
+                }
+
+                /**
+                 * @param deliverPolicy where the consumer starts to deliver
+                 * @since 5.2.0
+                 */
+                public void setDeliverPolicy(DeliverPolicy deliverPolicy) {
+                    builder.deliverPolicy(deliverPolicy);
+                }
+
+                /**
+                 * @param ackPolicy how messages are acknowledged
+                 * @since 5.2.0
+                 */
+                public void setAckPolicy(AckPolicy ackPolicy) {
+                    builder.ackPolicy(ackPolicy);
+                }
+
+                /**
+                 * @param replayPolicy the pace of the delivery
+                 * @since 5.2.0
+                 */
+                public void setReplayPolicy(ReplayPolicy replayPolicy) {
+                    builder.replayPolicy(replayPolicy);
+                }
+
+                /**
+                 * @param priorityPolicy the policy of the priority groups
+                 * @since 5.2.0
+                 */
+                public void setPriorityPolicy(PriorityPolicy priorityPolicy) {
+                    builder.priorityPolicy(priorityPolicy);
+                }
+
+                /**
+                 * @param ackWait how long the server waits for an acknowledgement
+                 * @since 5.2.0
+                 */
+                public void setAckWait(Duration ackWait) {
+                    builder.ackWait(ackWait);
+                }
+
+                /**
+                 * @param maxExpires the longest time a pull request may wait
+                 * @since 5.2.0
+                 */
+                public void setMaxExpires(Duration maxExpires) {
+                    builder.maxExpires(maxExpires);
+                }
+
+                /**
+                 * @param inactiveThreshold how long the consumer may be inactive before it is removed
+                 * @since 5.2.0
+                 */
+                public void setInactiveThreshold(Duration inactiveThreshold) {
+                    builder.inactiveThreshold(inactiveThreshold);
+                }
+
+                /**
+                 * @param priorityTimeout how long a pinned client may be inactive
+                 * @since 5.2.0
+                 */
+                public void setPriorityTimeout(Duration priorityTimeout) {
+                    builder.priorityTimeout(priorityTimeout);
+                }
+
+                /**
+                 * @param startTime the time of the first message to deliver
+                 * @since 5.2.0
+                 */
+                public void setStartTime(ZonedDateTime startTime) {
+                    builder.startTime(startTime);
+                }
+
+                /**
+                 * @param pauseUntil the time until which the consumer is paused
+                 * @since 5.2.0
+                 */
+                public void setPauseUntil(ZonedDateTime pauseUntil) {
+                    builder.pauseUntil(pauseUntil);
+                }
+
+                /**
+                 * @param backoff the delays between redeliveries, as durations such as {@code 5s}
+                 * @since 5.2.0
+                 */
+                public void setBackoff(List<String> backoff) {
+                    builder.backoff(backoff.stream()
+                        .map(delay -> ConversionService.SHARED.convertRequired(delay, Duration.class))
+                        .toArray(Duration[]::new));
+                }
+
+                /**
+                 * @param filterSubjects the subjects of the stream which are delivered
+                 * @since 5.2.0
+                 */
+                public void setFilterSubjects(List<String> filterSubjects) {
+                    builder.filterSubjects(filterSubjects);
+                }
+
+                /**
+                 * @param priorityGroups the names of the priority groups
+                 * @since 5.2.0
+                 */
+                public void setPriorityGroups(List<String> priorityGroups) {
+                    builder.priorityGroups(priorityGroups);
+                }
             }
 
             /**

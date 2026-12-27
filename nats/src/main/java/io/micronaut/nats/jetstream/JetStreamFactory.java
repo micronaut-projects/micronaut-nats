@@ -19,6 +19,7 @@ import io.micronaut.context.BeanContext;
 import io.micronaut.context.BeanProvider;
 import io.micronaut.context.annotation.EachBean;
 import io.micronaut.context.annotation.Factory;
+import io.micronaut.context.exceptions.ConfigurationException;
 import io.micronaut.inject.qualifiers.Qualifiers;
 import io.micronaut.nats.connect.NatsConnectionFactoryConfig;
 import io.nats.client.Connection;
@@ -31,6 +32,9 @@ import jakarta.inject.Inject;
 import jakarta.inject.Singleton;
 
 import java.io.IOException;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Set;
 
 /**
  * JetStreamFactory.
@@ -79,16 +83,23 @@ public class JetStreamFactory {
     /**
      * @param config The jetstream configuration
      * @param connectionProvider The connection of the configuration, resolved only when it has JetStream
+     * @param declaredConsumers The declared consumers, which are created or updated after the streams
      * @return The jetstream
      * @throws IOException           in case of communication issue
      * @throws JetStreamApiException the request had an error related to the data
      */
     @Singleton
     @EachBean(NatsConnectionFactoryConfig.class)
-    JetStream jetStream(NatsConnectionFactoryConfig config, BeanProvider<Connection> connectionProvider) throws IOException, JetStreamApiException {
+    JetStream jetStream(NatsConnectionFactoryConfig config,
+                        BeanProvider<Connection> connectionProvider,
+                        DeclaredConsumers declaredConsumers) throws IOException, JetStreamApiException {
         if (config.getJetstream() != null) {
+            requireUniqueStreamNames(config);
+            List<DeclaredConsumer> consumers = declaredConsumers.of(config);
             Connection connection = connection(config, connectionProvider);
             createOrUpdateStreams(config, connection);
+            createOrUpdateConsumers(config.getName(), consumers, connection.jetStreamManagement(
+                config.getJetstream().toJetStreamOptions()));
 
             return connection.jetStream(config.getJetstream().toJetStreamOptions());
         }
@@ -101,6 +112,39 @@ public class JetStreamFactory {
      */
     private static Connection connection(NatsConnectionFactoryConfig config, BeanProvider<Connection> connectionProvider) {
         return connectionProvider.get(Qualifiers.byName(config.getName()));
+    }
+
+    private static void requireUniqueStreamNames(NatsConnectionFactoryConfig config) {
+        Set<String> names = new HashSet<>();
+        for (NatsConnectionFactoryConfig.JetStreamConfiguration.StreamConfiguration stream : config.getJetstream()
+            .getStreams()) {
+            if (!names.add(stream.getName())) {
+                throw new ConfigurationException("The stream '" + stream.getName() + "' on connection '"
+                    + config.getName() + "' is declared more than once");
+            }
+        }
+    }
+
+    private static void createOrUpdateConsumers(String connectionName,
+                                                List<DeclaredConsumer> consumers,
+                                                JetStreamManagement jetStreamManagement) {
+        for (DeclaredConsumer consumer : consumers) {
+            if (consumer.isManaged()) {
+                createOrUpdateConsumer(connectionName, consumer, jetStreamManagement);
+            }
+        }
+    }
+
+    private static void createOrUpdateConsumer(String connectionName,
+                                               DeclaredConsumer consumer,
+                                               JetStreamManagement jetStreamManagement) {
+        try {
+            jetStreamManagement.addOrUpdateConsumer(consumer.stream(), consumer.configuration());
+        } catch (IOException | JetStreamApiException e) {
+            throw new ConfigurationException("Could not create or update the "
+                + DeclaredConsumers.describe(connectionName, consumer.stream(), consumer.name())
+                + ": " + e.getMessage(), e);
+        }
     }
 
     private void createOrUpdateStreams(NatsConnectionFactoryConfig config, Connection connection) throws IOException, JetStreamApiException {

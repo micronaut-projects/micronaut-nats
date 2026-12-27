@@ -28,12 +28,14 @@ import io.micronaut.nats.intercept.NatsIntroductionAdvice;
 import io.micronaut.nats.jetstream.intercept.JetStreamIntroductionAdvice;
 import io.micronaut.nats.jetstream.intercept.JetStreamPushConsumerAdvice;
 import io.nats.client.Connection;
+import io.nats.client.ConsumerContext;
 import io.nats.client.JetStream;
 import io.nats.client.JetStreamManagement;
 import io.nats.client.KeyValue;
 import io.nats.client.KeyValueManagement;
 import io.nats.client.ObjectStore;
 import io.nats.client.ObjectStoreManagement;
+import io.nats.client.OrderedConsumerContext;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -51,8 +53,9 @@ import java.util.List;
  * this bean, the JetStream beans, the client advices and the consumer advices, is made again over the new connection.
  * It is created before the other beans created at startup, those that ask to be created first aside, so that what
  * they look up or publish with is made over the new connection. A client called by a bean created before it publishes
- * on the new connection too, its advice being made again, but a key-value or object store handle such a bean holds,
- * made for the bean that receives it and not recreated with the connection, stays one of the closed connection.
+ * on the new connection too, its advice being made again, but a key-value or object store handle or a consumer context
+ * such a bean holds, made for the bean that receives it and not recreated with the connection, stays one of the closed
+ * connection.
  *
  * @author graemerocher
  * @since 5.2.0
@@ -78,8 +81,8 @@ final class DevelopmentConnectionReconnector {
      */
     private static final List<Class<?>> OVER_THE_CONNECTION = List.of(
         JetStream.class, JetStreamManagement.class, KeyValue.class, KeyValueManagement.class, ObjectStore.class,
-        ObjectStoreManagement.class, NatsIntroductionAdvice.class, JetStreamIntroductionAdvice.class,
-        NatsConsumerAdvice.class, JetStreamPushConsumerAdvice.class);
+        ObjectStoreManagement.class, ConsumerContext.class, OrderedConsumerContext.class, NatsIntroductionAdvice.class,
+        JetStreamIntroductionAdvice.class, NatsConsumerAdvice.class, JetStreamPushConsumerAdvice.class);
 
     /**
      * @param beanContext The context

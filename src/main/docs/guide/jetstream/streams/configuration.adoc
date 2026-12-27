@@ -132,3 +132,80 @@ nats:
 <3> Source a stream of another account or domain
 
 include::{includedir}configurationProperties/io.micronaut.nats.connect.NatsConnectionFactoryConfig$JetStreamConfiguration$StreamConfiguration$Source.adoc[]
+
+=== Consumers
+
+Durable and ordered consumers can be declared underneath their stream. Each consumer is created or updated at startup, after its stream, also when the stream has `create-or-update: false`, so a service can add a consumer to a stream it does not manage. An application which declares consumers therefore connects to the server and creates its streams at startup, instead of when JetStream is first used, and fails to start when the server can not be reached.
+
+[configuration]
+----
+nats:
+  default:
+    jetstream:
+      streams:
+        orders:
+          subjects:
+            - orders.>
+          consumers:
+            order-processor: # <1>
+              ack-wait: 30s
+              max-deliver: 5
+              filter-subjects:
+                - orders.created
+                - orders.updated
+              backoff:
+                - 1s
+                - 5s
+                - 30s
+            billing:
+              name: BILLING_PROCESSOR # <2>
+              create-or-update: false # <3>
+            audit:
+              ordered: true # <4>
+              deliver-policy: new
+----
+
+<1> The key is the durable name of the consumer
+<2> Keys are normalised to kebab case, so the key `BILLING_PROCESSOR` would name the consumer `billing-processor`. Set `name` to use a name as written. Streams support `name` too
+<3> The consumer is managed elsewhere, for example by NACK, Terraform, the CLI or another team. It is neither created nor updated, and has to exist when it is injected
+<4> An ordered consumer only exists while it is consumed. It is not created at startup, its name is only known to the application, and only `filter-subject`, `filter-subjects`, `deliver-policy`, `start-sequence`, `start-time`, `replay-policy` and `headers-only` can be set
+
+The policies are set with the values of the server, such as `last_per_subject` for `deliver-policy` or `explicit` for `ack-policy`.
+
+* Set the durable name with `name`, a `durable` property is ignored.
+* Quote the values of `start-time` and `pause-until` in YAML, such as `"2027-01-01T00:00:00Z"`.
+* The keys of `metadata` are changed to kebab case, so `ownerName` becomes `owner-name`.
+* Do not override a setting of a consumer whose key has several words by an environment variable, as that also creates a consumer such as `order` for the key `order-processor`. Use a placeholder instead, such as `ack-wait: ${ORDER_ACK_WAIT:30s}`.
+
+The server rejects some changes to an existing consumer, such as the ack policy, the deliver policy, or turning a push consumer into a pull consumer. The startup then fails with the error of the server.
+
+The consumers are pull consumers: the settings of push consumers (`deliver-subject`, `deliver-group`, `flow-control`, `idle-heartbeat` and `rate-limit`) are not supported, and are ignored in the configuration.
+
+The following properties are available for a consumer:
+
+include::{includedir}configurationProperties/io.micronaut.nats.connect.NatsConnectionFactoryConfig$JetStreamConfiguration$StreamConfiguration$ConsumerConfiguration.adoc[]
+
+include::{includedir}configurationProperties/io.nats.client.api.ConsumerConfiguration$Builder.adoc[]
+
+==== Consumers defined in code
+
+For values which have to be computed, a link:{apinats}/io/nats/client/api/ConsumerConfiguration.html[ConsumerConfiguration] bean annotated with api:nats.jetstream.annotation.JetStreamConsumer[] can be used instead of a configuration entry:
+
+[source,java]
+----
+@Factory
+class Consumers {
+
+    @Singleton
+    @JetStreamConsumer(value = "order-processor", stream = "orders") // <1>
+    ConsumerConfiguration orderProcessor() {
+        return ConsumerConfiguration.builder()
+            .maxDeliver(5)
+            .build();
+    }
+}
+----
+
+<1> The name of the consumer and of its stream. Use `connection` for a connection other than the default one
+
+The durable name is taken from the annotation, the bean must not set a different `durable` or `name`. The startup fails when the same consumer is declared in the configuration and by a bean, or when the bean has settings of a push consumer. Beans without the annotation are ignored. The bean is needed to create the `JetStream` bean, so it must not inject `JetStream` or a `ConsumerContext`.
