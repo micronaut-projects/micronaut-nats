@@ -60,6 +60,8 @@ public interface NatsAcknowledgement extends Acknowledgement {
 
     /**
      * Acknowledges the message and waits until the server confirmed it. Does nothing for core NATS messages.
+     * If the message was already acknowledged with {@link #ack()}, {@link #nack()}, {@link #nackWithDelay(Duration)} or {@link #term()},
+     * this returns immediately without a confirmation from the server. Call it instead of {@link #ack()}, not after it, when the confirmation is needed.
      * Throws {@link UnsupportedOperationException} unless implemented.
      *
      * @param timeout the maximum time to wait for the confirmation

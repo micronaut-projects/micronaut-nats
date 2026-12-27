@@ -14,7 +14,7 @@ A listener method can declare an argument of type `NatsAcknowledgement` to contr
 * `nack()` and `nackWithDelay(Duration)` ask the server to redeliver the message, immediately or after the delay.
 * `term()` tells the server to never redeliver the message.
 * `inProgress()` resets the ack wait timer for messages that take longer to process than the configured ack wait.
-* `ackSync(Duration)` acknowledges the message and waits for the server to confirm it.
+* `ackSync(Duration)` acknowledges the message and waits for the server to confirm it. Call it instead of `ack()`, not after it: on a message that was already acknowledged with `ack()`, `nack()`, `nackWithDelay(Duration)` or `term()` it returns immediately without a confirmation from the server.
 
 On core NATS messages these operations do nothing.
 

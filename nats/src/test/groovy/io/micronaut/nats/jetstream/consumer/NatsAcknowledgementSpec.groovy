@@ -17,14 +17,25 @@ package io.micronaut.nats.jetstream.consumer
 
 import io.micronaut.context.ApplicationContext
 import io.micronaut.context.annotation.Requires
+import io.micronaut.core.convert.ArgumentConversionContext
+import io.micronaut.core.convert.ConversionContext
+import io.micronaut.core.type.Argument
+import io.micronaut.core.bind.exceptions.UnsatisfiedArgumentException
 import io.micronaut.messaging.annotation.MessageBody
+import io.micronaut.messaging.exceptions.MessageAcknowledgementException
+import io.micronaut.nats.annotation.NatsListener
 import io.micronaut.nats.annotation.Subject
+import io.micronaut.nats.exception.NatsListenerException
+import io.micronaut.nats.exception.NatsListenerExceptionHandler
 import io.micronaut.nats.jetstream.AbstractJetstreamTest
 import io.micronaut.nats.jetstream.annotation.JetStreamClient
 import io.micronaut.nats.jetstream.annotation.JetStreamListener
 import io.micronaut.nats.jetstream.annotation.PushConsumer
 import io.micronaut.nats.jetstream.bind.NatsAcknowledgement
+import io.micronaut.nats.jetstream.bind.NatsAcknowledgementBinder
+import io.nats.client.Connection
 import io.nats.client.JetStreamManagement
+import io.nats.client.Message
 import io.nats.client.api.AckPolicy
 import io.nats.client.api.PublishAck
 import io.nats.client.impl.NatsJetStreamMetaData
@@ -35,6 +46,7 @@ import java.time.Duration
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.TimeoutException
 import java.util.concurrent.atomic.AtomicLong
 
 class NatsAcknowledgementSpec extends AbstractJetstreamTest {
@@ -103,6 +115,62 @@ class NatsAcknowledgementSpec extends AbstractJetstreamTest {
 
         cleanup:
         context.close()
+    }
+
+    void "ackSync raises a MessageAcknowledgementException with the timeout as cause"() {
+        given:
+        TimeoutException timeout = new TimeoutException("no confirmation")
+        Message message = Stub(Message) {
+            ackSync(_) >> { throw timeout }
+        }
+        ArgumentConversionContext<NatsAcknowledgement> conversionContext = ConversionContext.of(Argument.of(NatsAcknowledgement))
+        NatsAcknowledgement acknowledgement = new NatsAcknowledgementBinder().bind(conversionContext, message).value.get()
+
+        when:
+        acknowledgement.ackSync(Duration.ofSeconds(1))
+
+        then:
+        MessageAcknowledgementException e = thrown()
+        e.cause.is(timeout)
+    }
+
+    void "a core message outside every stream fails the binding of the metadata and skips the listener"() {
+        given:
+        ApplicationContext context = startContext()
+        Connection connection = context.getBean(Connection)
+        CoreConsumer consumer = context.getBean(CoreConsumer)
+
+        when:
+        connection.publish("core.outside.stream", "core".bytes)
+
+        then:
+        new PollingConditions(timeout: 10).eventually {
+            consumer.errors.size() == 1
+            consumer.errors[0].cause instanceof UnsatisfiedArgumentException
+        }
+        consumer.invocations.get() == 0
+
+        cleanup:
+        context.close()
+    }
+
+    @Requires(property = "spec.name", value = "NatsAcknowledgementSpec")
+    @NatsListener
+    static class CoreConsumer implements NatsListenerExceptionHandler {
+
+        List<NatsListenerException> errors = new CopyOnWriteArrayList<>()
+
+        AtomicInteger invocations = new AtomicInteger()
+
+        @Subject("core.outside.stream")
+        void listen(byte[] data, NatsJetStreamMetaData metaData) {
+            invocations.incrementAndGet()
+        }
+
+        @Override
+        void handle(NatsListenerException exception) {
+            errors.add(exception)
+        }
     }
 
     @Requires(property = "spec.name", value = "NatsAcknowledgementSpec")
