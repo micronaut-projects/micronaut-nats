@@ -51,10 +51,12 @@ final class DeclaredConsumers {
 
     private final BeanContext beanContext;
     private final Environment environment;
+    private final ConsumerEntries consumerEntries;
 
-    DeclaredConsumers(BeanContext beanContext, Environment environment) {
+    DeclaredConsumers(BeanContext beanContext, Environment environment, ConsumerEntries consumerEntries) {
         this.beanContext = beanContext;
         this.environment = environment;
+        this.consumerEntries = consumerEntries;
     }
 
     /**
@@ -92,7 +94,7 @@ final class DeclaredConsumers {
         String connection = config.getName();
         Map<String, DeclaredConsumer> consumers = new LinkedHashMap<>();
         for (StreamConfiguration stream : streams(config)) {
-            for (StreamConfiguration.ConsumerConfiguration consumer : stream.getConsumers()) {
+            for (StreamConfiguration.ConsumerConfiguration consumer : consumerEntries.declared(connection, stream)) {
                 add(consumers, connection, fromConfiguration(connection, stream.getName(), consumer));
             }
         }

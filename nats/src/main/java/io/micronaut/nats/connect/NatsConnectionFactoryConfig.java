@@ -20,7 +20,9 @@ import io.micronaut.context.annotation.ConfigurationProperties;
 import io.micronaut.context.annotation.EachProperty;
 import io.micronaut.context.annotation.Parameter;
 import io.micronaut.context.annotation.Requires;
+import io.micronaut.context.exceptions.ConfigurationException;
 import io.micronaut.core.annotation.Experimental;
+import io.micronaut.core.annotation.Internal;
 import io.micronaut.core.convert.ConversionService;
 import org.jspecify.annotations.Nullable;
 import io.nats.client.JetStreamOptions;
@@ -434,6 +436,13 @@ public class NatsConnectionFactoryConfig {
         this.jetstream = jetstream;
     }
 
+    private static String requireText(String name, String kind, String key) {
+        if (name == null || name.isBlank()) {
+            throw new ConfigurationException("The name of the " + kind + " '" + key + "' must not be blank");
+        }
+        return name;
+    }
+
     /**
      * TLS Configuration.
      */
@@ -677,6 +686,7 @@ public class NatsConnectionFactoryConfig {
         @EachProperty(value = "streams")
         public static class StreamConfiguration {
 
+            private final String key;
             private String name;
             @ConfigurationBuilder(prefixes = "", excludes = {"addSubjects", "addSources", "addSource", "name", "subjects", "build", "placement", "subjectTransform", "republish", "mirror", "sources", "consumerLimits"})
             private io.nats.client.api.StreamConfiguration.Builder builder = io.nats.client.api.StreamConfiguration.builder();
@@ -699,7 +709,19 @@ public class NatsConnectionFactoryConfig {
             private List<ConsumerConfiguration> consumers = new ArrayList<>();
 
             public StreamConfiguration(@Parameter String name) {
+                this.key = name;
                 this.name = name;
+            }
+
+            /**
+             * get the key of the configuration entry.
+             *
+             * @return the key of the configuration entry
+             * @since 5.2.0
+             */
+            @Internal
+            public String getKey() {
+                return key;
             }
 
             /**
@@ -720,7 +742,7 @@ public class NatsConnectionFactoryConfig {
              * @since 5.2.0
              */
             public void setName(String name) {
-                this.name = name;
+                this.name = requireText(name, "stream", key);
             }
 
             /**
@@ -885,6 +907,7 @@ public class NatsConnectionFactoryConfig {
             @EachProperty(value = "consumers")
             public static class ConsumerConfiguration {
 
+                private final String key;
                 private String name;
 
                 private boolean createOrUpdate = true;
@@ -896,7 +919,9 @@ public class NatsConnectionFactoryConfig {
                     "deliverSubject", "deliverGroup", "flowControl", "idleHeartbeat", "rateLimit",
                     "deliverPolicy", "ackPolicy", "replayPolicy", "priorityPolicy",
                     "ackWait", "maxExpires", "inactiveThreshold", "priorityTimeout", "backoff", "startTime", "pauseUntil",
-                    "filterSubjects", "priorityGroups"})
+                    "filterSubjects", "priorityGroups",
+                    "maxDeliver", "maxAckPending", "startSequence", "maxPullWaiting", "maxBatch", "maxBytes", "numReplicas",
+                    "headersOnly", "memStorage"})
                 private io.nats.client.api.ConsumerConfiguration.Builder builder = io.nats.client.api.ConsumerConfiguration.builder();
 
                 /**
@@ -904,7 +929,19 @@ public class NatsConnectionFactoryConfig {
                  * @since 5.2.0
                  */
                 public ConsumerConfiguration(@Parameter String name) {
+                    this.key = name;
                     this.name = name;
+                }
+
+                /**
+                 * get the key of the configuration entry.
+                 *
+                 * @return the key of the configuration entry
+                 * @since 5.2.0
+                 */
+                @Internal
+                public String getKey() {
+                    return key;
                 }
 
                 /**
@@ -952,7 +989,7 @@ public class NatsConnectionFactoryConfig {
                  * @since 5.2.0
                  */
                 public void setName(String name) {
-                    this.name = name;
+                    this.name = requireText(name, "consumer", key);
                 }
 
                 /**
@@ -993,6 +1030,78 @@ public class NatsConnectionFactoryConfig {
                  */
                 public void setOrdered(boolean ordered) {
                     this.ordered = ordered;
+                }
+
+                /**
+                 * @param maxDeliver how often a message is delivered at most
+                 * @since 5.2.0
+                 */
+                public void setMaxDeliver(Long maxDeliver) {
+                    builder.maxDeliver(maxDeliver);
+                }
+
+                /**
+                 * @param maxAckPending how many messages may wait for an acknowledgement
+                 * @since 5.2.0
+                 */
+                public void setMaxAckPending(Long maxAckPending) {
+                    builder.maxAckPending(maxAckPending);
+                }
+
+                /**
+                 * @param startSequence the sequence of the first message to deliver
+                 * @since 5.2.0
+                 */
+                public void setStartSequence(Long startSequence) {
+                    builder.startSequence(startSequence);
+                }
+
+                /**
+                 * @param maxPullWaiting how many pull requests may wait
+                 * @since 5.2.0
+                 */
+                public void setMaxPullWaiting(Long maxPullWaiting) {
+                    builder.maxPullWaiting(maxPullWaiting);
+                }
+
+                /**
+                 * @param maxBatch the largest batch of a pull request
+                 * @since 5.2.0
+                 */
+                public void setMaxBatch(Long maxBatch) {
+                    builder.maxBatch(maxBatch);
+                }
+
+                /**
+                 * @param maxBytes the largest size of a pull request
+                 * @since 5.2.0
+                 */
+                public void setMaxBytes(Long maxBytes) {
+                    builder.maxBytes(maxBytes);
+                }
+
+                /**
+                 * @param numReplicas the number of replicas of the consumer state
+                 * @since 5.2.0
+                 */
+                public void setNumReplicas(Integer numReplicas) {
+                    builder.numReplicas(numReplicas);
+                }
+
+                /**
+                 * @param headersOnly true to deliver only the headers of the messages
+                 * @since 5.2.0
+                 */
+                public void setHeadersOnly(Boolean headersOnly) {
+                    builder.headersOnly(headersOnly);
+                }
+
+                /**
+                 * @param memStorage true to keep the consumer state in memory
+                 * @since 5.2.0
+                 */
+                public void setMemStorage(Boolean memStorage) {
+                    builder.memStorage(memStorage);
                 }
 
                 /**

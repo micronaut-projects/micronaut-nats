@@ -175,7 +175,9 @@ The policies are set with the values of the server, such as `last_per_subject` f
 * Set the durable name with `name`, a `durable` property is ignored.
 * Quote the values of `start-time` and `pause-until` in YAML, such as `"2027-01-01T00:00:00Z"`.
 * The keys of `metadata` are changed to kebab case, so `ownerName` becomes `owner-name`.
-* Do not override a setting of a consumer whose key has several words by an environment variable, as that also creates a consumer such as `order` for the key `order-processor`. Use a placeholder instead, such as `ack-wait: ${ORDER_ACK_WAIT:30s}`.
+* Environment variables can override the settings of a declared consumer, such as `NATS_DEFAULT_JETSTREAM_STREAMS_ORDERS_CONSUMERS_ORDER_PROCESSOR_ACK_WAIT`. To declare a consumer by environment variables alone, the keys of its stream and of the consumer have to be single words, as the name of a variable does not tell where a key ends. For a stream whose key has several words, such as `my-stream`, a variable also declares a stream named after the first word, so override settings of its consumers with a placeholder instead, such as `ack-wait: ${ORDER_ACK_WAIT:30s}`.
+* A variable for a list setting takes a comma separated value, indexed variables fail the startup. No setting of a consumer whose key ends in `-backoff`, `-filter-subjects` or `-priority-groups` can be overridden by a variable, use a placeholder.
+* Switches such as `headers-only` and `create-or-update` only accept boolean values such as `true` and `false`, any other value fails the startup.
 
 The server rejects some changes to an existing consumer, such as the ack policy, the deliver policy, or turning a push consumer into a pull consumer. The startup then fails with the error of the server.
 
