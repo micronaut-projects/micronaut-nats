@@ -134,6 +134,27 @@ class NatsAcknowledgementSpec extends AbstractJetstreamTest {
         e.cause.is(timeout)
     }
 
+    void "an interrupted ackSync raises a MessageAcknowledgementException and keeps the thread interrupted"() {
+        given:
+        InterruptedException interruption = new InterruptedException("interrupted")
+        Message message = Stub(Message) {
+            ackSync(_) >> { throw interruption }
+        }
+        ArgumentConversionContext<NatsAcknowledgement> conversionContext = ConversionContext.of(Argument.of(NatsAcknowledgement))
+        NatsAcknowledgement acknowledgement = new NatsAcknowledgementBinder().bind(conversionContext, message).value.get()
+
+        when:
+        acknowledgement.ackSync(Duration.ofSeconds(1))
+
+        then:
+        MessageAcknowledgementException e = thrown()
+        e.cause.is(interruption)
+        Thread.interrupted()
+
+        cleanup:
+        Thread.interrupted()
+    }
+
     void "a core message outside every stream fails the binding of the metadata and skips the listener"() {
         given:
         ApplicationContext context = startContext()
