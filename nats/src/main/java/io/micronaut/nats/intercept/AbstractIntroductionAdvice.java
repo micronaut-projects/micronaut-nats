@@ -30,7 +30,6 @@ import io.micronaut.messaging.annotation.MessageHeader;
 import io.micronaut.nats.annotation.NatsConnection;
 import io.micronaut.nats.annotation.Subject;
 import io.micronaut.nats.exception.NatsClientException;
-import io.micronaut.nats.jetstream.annotation.MessageTtl;
 import io.micronaut.nats.reactive.ReactivePublisher;
 import io.micronaut.nats.serdes.NatsMessageSerDes;
 import io.micronaut.nats.serdes.NatsMessageSerDesRegistry;
@@ -266,12 +265,20 @@ public abstract class AbstractIntroductionAdvice {
             .filter(arg -> arg.getAnnotationMetadata().hasAnnotation(
                 MessageBody.class)).findFirst().orElseGet(
                 () -> Arrays.stream(method.getArguments())
-                    .filter(
-                        arg -> !arg.getAnnotationMetadata().hasStereotype(Subject.class)
-                            && !arg.getAnnotationMetadata().hasAnnotation(MessageTtl.class)
-                            && !io.nats.client.MessageTtl.class.isAssignableFrom(arg.getType()))
+                    .filter(this::canBeImplicitBody)
                     .findFirst()
                     .orElse(null)));
+    }
+
+    /**
+     * Decides whether an argument without {@code @MessageBody} can be the implicit message body.
+     *
+     * @param argument the method argument
+     * @return true if the argument can be the body
+     * @since 5.2.0
+     */
+    protected boolean canBeImplicitBody(Argument<?> argument) {
+        return !argument.getAnnotationMetadata().hasStereotype(Subject.class);
     }
 
 }

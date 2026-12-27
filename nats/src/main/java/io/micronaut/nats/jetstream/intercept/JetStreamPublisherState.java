@@ -46,7 +46,7 @@ class JetStreamPublisherState extends StaticPublisherState {
      * @param publisherState    The publisher context from nats
      * @param reactivePublisher The reactive publisher
      * @param publishOptions    The argument representing the publish options
-     * @param messageTtl        The static message ttl as header value
+     * @param messageTtl        The static message ttl as declared in the annotation
      * @param messageTtlArgument The argument representing the message ttl
      */
     JetStreamPublisherState(StaticPublisherState publisherState,
@@ -69,7 +69,7 @@ class JetStreamPublisherState extends StaticPublisherState {
     }
 
     /**
-     * @return The static message ttl as header value
+     * @return The static message ttl as declared in the annotation
      */
     Optional<String> getMessageTtl() {
         return messageTtl;

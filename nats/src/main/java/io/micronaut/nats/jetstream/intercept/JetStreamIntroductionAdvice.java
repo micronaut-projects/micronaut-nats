@@ -110,8 +110,7 @@ public class JetStreamIntroductionAdvice extends AbstractIntroductionAdvice impl
                               .findFirst();
 
                     final Optional<String> messageTtl = method.stringValue(MessageTtl.class)
-                        .filter(value -> !value.isBlank())
-                        .map(this::toTtlHeaderValue);
+                        .filter(value -> !value.isBlank());
 
                     final Optional<Argument<?>> messageTtlArgument = findMessageTtlArgument(method);
 
@@ -169,10 +168,19 @@ public class JetStreamIntroductionAdvice extends AbstractIntroductionAdvice impl
         }
     }
 
+    @Override
+    protected boolean canBeImplicitBody(Argument<?> argument) {
+        return super.canBeImplicitBody(argument) && !isMessageTtlArgument(argument);
+    }
+
+    private static boolean isMessageTtlArgument(Argument<?> argument) {
+        return argument.getAnnotationMetadata().hasAnnotation(MessageTtl.class)
+            || io.nats.client.MessageTtl.class.isAssignableFrom(argument.getType());
+    }
+
     private static Optional<Argument<?>> findMessageTtlArgument(ExecutableMethod<?, ?> method) {
         return Arrays.stream(method.getArguments())
-            .filter(arg -> arg.getAnnotationMetadata().hasAnnotation(MessageTtl.class)
-                || io.nats.client.MessageTtl.class.isAssignableFrom(arg.getType()))
+            .filter(JetStreamIntroductionAdvice::isMessageTtlArgument)
             .findFirst();
     }
 
@@ -189,7 +197,7 @@ public class JetStreamIntroductionAdvice extends AbstractIntroductionAdvice impl
             }
         } else {
             publisherState.getMessageTtl()
-                .ifPresent(ttl -> headers.put(NatsJetStreamConstants.MSG_TTL_HDR, ttl));
+                .ifPresent(ttl -> headers.put(NatsJetStreamConstants.MSG_TTL_HDR, toTtlHeaderValue(ttl)));
         }
     }
 

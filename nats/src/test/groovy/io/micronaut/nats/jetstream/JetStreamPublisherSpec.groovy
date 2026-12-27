@@ -180,12 +180,37 @@ class JetStreamPublisherSpec extends AbstractJetstreamTest {
         "convertible" | "abc"
     }
 
+    void "invalid static ttl fails the future"() {
+        given:
+        ApplicationContext context = startContext(ttlStreamConfig)
+        InvalidTtlProducer producer = context.getBean(InvalidTtlProducer)
+
+        when:
+        producer.async("abc".bytes).get()
+
+        then:
+        ExecutionException e = thrown()
+        e.cause instanceof NatsClientException
+
+        when:
+        producer.sync("abc".bytes)
+
+        then:
+        thrown(NatsClientException)
+
+        cleanup:
+        context.close()
+    }
+
     private static boolean stored(JetStreamManagement jsm, long seqno) {
         try {
             jsm.getMessage("ttlstream", seqno)
             true
-        } catch (JetStreamApiException ignored) {
-            false
+        } catch (JetStreamApiException e) {
+            if (e.apiErrorCode == 10037) {
+                return false
+            }
+            throw e
         }
     }
 
@@ -226,6 +251,19 @@ class JetStreamPublisherSpec extends AbstractJetstreamTest {
 
         @Subject("ttl.async")
         CompletableFuture<PublishAck> async(@MessageTtl String ttl, byte[] data)
+    }
+
+    @Requires(property = "spec.name", value = "JetStreamPublisherSpec")
+    @JetStreamClient
+    static interface InvalidTtlProducer {
+
+        @Subject("ttl.invalid.async")
+        @MessageTtl("500ms")
+        CompletableFuture<PublishAck> async(@MessageBody byte[] data)
+
+        @Subject("ttl.invalid.sync")
+        @MessageTtl("500ms")
+        PublishAck sync(@MessageBody byte[] data)
     }
 
     @Requires(property = "spec.name", value = "JetStreamPublisherSpec")
