@@ -26,6 +26,8 @@ import jakarta.inject.Singleton;
 import java.util.Collection;
 import java.util.List;
 import java.util.Locale;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 /**
  * Tells the consumer entries of a stream which the user declared from those which only come from environment variables.
@@ -52,6 +54,8 @@ final class ConsumerEntries {
 
     private static final List<String> BOOLEANS = List.of("true", "yes", "y", "on", "false", "no", "n", "off");
 
+    private static final Pattern INDEXED_LIST = Pattern.compile("(filter-subjects|backoff|priority-groups)-\\d+-?");
+
     private final Environment environment;
 
     ConsumerEntries(Environment environment) {
@@ -75,6 +79,42 @@ final class ConsumerEntries {
             .toList();
         declared.forEach(consumer -> requireBooleans(consumers + consumer.getKey()));
         return declared;
+    }
+
+    /**
+     * An environment variable such as {@code ..._FILTER_SUBJECTS_0} gives a property {@code filter-subjects.0}, which
+     * is not an element of the list. It is ignored when the list is also set otherwise. Looks at the properties only,
+     * to be called before the configuration of the connection is created.
+     *
+     * @param connection The name of the connection
+     * @throws ConfigurationException if a list setting of a consumer of the connection has an indexed property
+     */
+    void requireNoIndexedLists(String connection) {
+        String streams = NatsConnectionFactoryConfig.PREFIX + "." + connection + ".jetstream.streams";
+        for (String stream : environment.getPropertyEntries(streams)) {
+            String consumers = streams + "." + stream + ".consumers";
+            for (String consumer : environment.getPropertyEntries(consumers)) {
+                requireNoIndexedList(connection, stream, consumer, consumers + "." + consumer);
+            }
+        }
+    }
+
+    private void requireNoIndexedList(String connection, String stream, String consumer, String entry) {
+        environment.getProperties(entry, StringConvention.HYPHENATED).keySet().stream()
+            .map(property -> INDEXED_LIST.matcher(hyphenated(property)))
+            .filter(Matcher::matches)
+            .findFirst()
+            .ifPresent(indexed -> {
+                String setting = indexed.group(1);
+                throw new ConfigurationException("The list setting '" + setting + "' of the "
+                    + DeclaredConsumers.describe(connection, stream, consumer)
+                    + " can not be set by indexed environment variables, set "
+                    + environmentVariable(entry + "." + setting) + " to a comma separated value instead");
+            });
+    }
+
+    private static String environmentVariable(String property) {
+        return property.replace('.', '_').replace('-', '_').toUpperCase(Locale.ENGLISH);
     }
 
     /**

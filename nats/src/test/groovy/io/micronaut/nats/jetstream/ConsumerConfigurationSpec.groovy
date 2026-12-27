@@ -16,6 +16,7 @@
 package io.micronaut.nats.jetstream
 
 import io.micronaut.context.ApplicationContext
+import io.micronaut.context.BeanProvider
 import io.micronaut.context.annotation.Factory
 import io.micronaut.context.annotation.Requires
 import io.micronaut.context.env.PropertySource
@@ -24,10 +25,14 @@ import io.nats.client.Connection
 import io.nats.client.ConsumerContext
 import io.nats.client.JetStream
 import io.nats.client.JetStreamManagement
+import io.nats.client.Message
 import io.nats.client.Nats
 import io.nats.client.OrderedConsumerContext
 import io.nats.client.api.AckPolicy
 import io.nats.client.api.ConsumerConfiguration
+import io.nats.client.api.DeliverPolicy
+import io.nats.client.api.PriorityPolicy
+import io.nats.client.api.ReplayPolicy
 import io.nats.client.api.StorageType
 import io.nats.client.api.StreamConfiguration
 import jakarta.inject.Inject
@@ -35,6 +40,7 @@ import jakarta.inject.Singleton
 import spock.lang.AutoCleanup
 
 import java.time.Duration
+import java.time.Instant
 
 class ConsumerConfigurationSpec extends AbstractJetstreamTest {
 
@@ -130,21 +136,201 @@ class ConsumerConfigurationSpec extends AbstractJetstreamTest {
         }
     }
 
-    void "a limit which is not a number fails the startup"() {
+    void "every setting of a consumer reaches the server"() {
         given:
         JetStreamManagement jsm = nats.jetStreamManagement()
-        createExternalStream(jsm)
+        String consumers = "nats.default.jetstream.streams.orders.consumers."
 
         when:
-        startContext([
-                "nats.default.jetstream.streams.external.create-or-update"             : "false",
-                "nats.default.jetstream.streams.external.consumers.limited.max-deliver": "abc"
+        ApplicationContext applicationContext = startContext([
+                "nats.default.jetstream.streams.orders.storage-type": "Memory",
+                "nats.default.jetstream.streams.orders.subjects"    : ["orders.>"],
+                (consumers + "full.name")                           : "FULL",
+                (consumers + "full.create-or-update")               : "true",
+                (consumers + "full.ordered")                        : "false",
+                (consumers + "full.description")                    : "every setting",
+                (consumers + "full.filter-subjects")                : ["orders.created", "orders.updated"],
+                (consumers + "full.sample-frequency")               : "50%",
+                (consumers + "full.metadata.owner")                 : "team-a",
+                (consumers + "full.deliver-policy")                 : "by_start_sequence",
+                (consumers + "full.start-sequence")                 : "2",
+                (consumers + "full.ack-policy")                     : "explicit",
+                (consumers + "full.replay-policy")                  : "original",
+                (consumers + "full.priority-policy")                : "pinned_client",
+                (consumers + "full.priority-groups")                : ["blue"],
+                (consumers + "full.priority-timeout")               : "30s",
+                (consumers + "full.backoff")                        : ["2s", "4s"],
+                (consumers + "full.max-deliver")                    : "5",
+                (consumers + "full.max-ack-pending")                : "7",
+                (consumers + "full.max-pull-waiting")               : "9",
+                (consumers + "full.max-batch")                      : "11",
+                (consumers + "full.max-bytes")                      : "2048",
+                (consumers + "full.max-expires")                    : "40s",
+                (consumers + "full.inactive-threshold")             : "5m",
+                (consumers + "full.headers-only")                   : "true",
+                (consumers + "full.mem-storage")                    : "true",
+                (consumers + "full.num-replicas")                   : "1",
+                (consumers + "full.pause-until")                    : "2200-01-01T00:00:00Z",
+                (consumers + "timed.ack-wait")                      : "45s",
+                (consumers + "timed.filter-subject")                : "orders.timed",
+                (consumers + "timed.deliver-policy")                : "by_start_time",
+                (consumers + "timed.start-time")                    : "2020-01-01T00:00:00Z",
+                (consumers + "replay.ordered")                      : "true",
+                (consumers + "replay.filter-subjects")              : ["orders.replay"],
+                (consumers + "replay.deliver-policy")               : "by_start_sequence",
+                (consumers + "replay.start-sequence")               : "2",
+                (consumers + "replay.replay-policy")                : "original",
+                (consumers + "replay.headers-only")                 : "true",
+                (consumers + "later.ordered")                       : "true",
+                (consumers + "later.deliver-policy")                : "by_start_time",
+                (consumers + "later.start-time")                    : "2200-01-01T00:00:00Z"
         ])
 
         then:
+        with(jsm.getConsumerInfo("orders", "FULL").consumerConfiguration) {
+            description == "every setting"
+            filterSubjects == ["orders.created", "orders.updated"]
+            sampleFrequency == "50%"
+            metadata.owner == "team-a"
+            deliverPolicy == DeliverPolicy.ByStartSequence
+            startSequence == 2
+            ackPolicy == AckPolicy.Explicit
+            replayPolicy == ReplayPolicy.Original
+            priorityPolicy == PriorityPolicy.PinnedClient
+            priorityGroups == ["blue"]
+            priorityTimeout == Duration.ofSeconds(30)
+            backoff == [Duration.ofSeconds(2), Duration.ofSeconds(4)]
+            maxDeliver == 5
+            maxAckPending == 7
+            maxPullWaiting == 9
+            maxBatch == 11
+            maxBytes == 2048
+            maxExpires == Duration.ofSeconds(40)
+            inactiveThreshold == Duration.ofMinutes(5)
+            headersOnly
+            memStorage
+            numReplicas == 1
+            pauseUntil.toInstant() == Instant.parse("2200-01-01T00:00:00Z")
+        }
+        with(jsm.getConsumerInfo("orders", "timed").consumerConfiguration) {
+            ackWait == Duration.ofSeconds(45)
+            filterSubject == "orders.timed"
+            deliverPolicy == DeliverPolicy.ByStartTime
+            startTime.toInstant() == Instant.parse("2020-01-01T00:00:00Z")
+        }
+
+        when:
+        nats.jetStream().publish("orders.replay", "first".bytes)
+        nats.jetStream().publish("orders.replay", "second".bytes)
+        Lookups lookups = applicationContext.getBean(Lookups)
+        OrderedConsumerContext replay = lookups.replay.get()
+        Message message = replay.next(Duration.ofSeconds(5))
+
+        then:
+        message.metaData().streamSequence() == 2
+        message.headers.getFirst("Nats-Msg-Size") == "6"
+        with(jsm.getConsumerInfo("orders", replay.consumerName).consumerConfiguration) {
+            filterSubjects == ["orders.replay"]
+            replayPolicy == ReplayPolicy.Original
+            headersOnly
+        }
+        lookups.later.get().next(Duration.ofSeconds(1)) == null
+
+        cleanup:
+        applicationContext?.close()
+    }
+
+    void "an invalid declaration fails the startup: #problem"() {
+        given:
+        JetStreamManagement jsm = nats.jetStreamManagement()
+        createExternalStream(jsm)
+        PropertySource file = PropertySource.of("file", [
+                "nats.default.addresses"                                : "nats://localhost:${natsContainer.getMappedPort(4222)}".toString(),
+                "nats.default.jetstream.streams.external.create-or-update": "false",
+                "spec.name"                                             : "ConsumerConfigurationSpec",
+                "invalid-bean"                                          : bean
+        ] + declared.collectEntries { key, value -> [("nats.default.jetstream.streams." + key).toString(), value] })
+
+        when:
+        ApplicationContext.builder()
+                .propertySources(file, PropertySource.of("variables", variables, PropertySource.PropertyConvention.ENVIRONMENT_VARIABLE))
+                .start()
+
+        then:
         Exception e = thrown()
-        causes(e)*.message.any { it.contains("Failed to inject value for parameter [maxDeliver]") }
+        causes(e)*.message.any { it.contains(expected) }
         jsm.getConsumerNames("external") == []
+
+        where:
+        problem                     | declared                                                                                                                  | variables                                                                    | bean                 || expected
+        "a limit is not a number"   | ["external.consumers.limited.max-deliver": "abc"]                                                                         | [:]                                                                          | "none"               || "Failed to inject value for parameter [maxDeliver]"
+        "a consumer name is blank"  | ["external.consumers.limited.name": "   "]                                                                                | [:]                                                                          | "none"               || "The name of the consumer 'limited' must not be blank"
+        "a switch is not a boolean" | ["external.consumers.limited.ordered": "typo"]                                                                            | [:]                                                                          | "none"               || "The value 'typo' of nats.default.jetstream.streams.external.consumers.limited.ordered is not a boolean"
+        "ordered with acks"         | ["external.consumers.limited.ordered": "true", "external.consumers.limited.ack-policy": "explicit", "external.consumers.limited.ack-wait": "1s"] | [:]                                                | "none"               || "The ordered consumer 'limited' of stream 'external' on connection 'default' can not be combined with: ack-policy, ack-wait"
+        "two consumers of one name" | ["external.consumers.first.name": "same", "external.consumers.second.name": "same"]                                       | [:]                                                                          | "none"               || "The consumer 'same' of stream 'external' on connection 'default' is declared more than once"
+        "two streams of one name"   | ["other.name": "external", "external.consumers.limited.max-deliver": "1"]                                                 | [:]                                                                          | "none"               || "The stream 'external' on connection 'default' is declared more than once"
+        "a stream name is blank"    | ["external.name": " ", "external.consumers.limited.max-deliver": "1"]                                                     | [:]                                                                          | "none"               || "The name of the stream 'external' must not be blank"
+        "only variables, two words" | [:]                                                                                                                       | [NATS_DEFAULT_JETSTREAM_STREAMS_EXTERNAL_CONSUMERS_ORDER_PROCESSOR_ACK_WAIT: "20s"] | "none"       || "The consumer 'order' of stream 'external' on connection 'default' has no consumer setting, and these properties belong to no other declared consumer: [processor-ack-wait]"
+        "a bean has another name"   | [:]                                                                                                                       | [:]                                                                          | "other-name"         || "has the name 'other', which must be 'coded' or unset"
+        "a bean is a push consumer" | [:]                                                                                                                       | [:]                                                                          | "push"               || "The consumer 'coded' of stream 'external' on connection 'default' has settings of a push consumer"
+        "a bean has no stream"      | [:]                                                                                                                       | [:]                                                                          | "no-stream"          || "requires 'stream'"
+        "a bean declares again"     | ["external.consumers.coded.max-deliver": "1"]                                                                             | [:]                                                                          | "plain"              || "The consumer 'coded' of stream 'external' on connection 'default' is declared more than once"
+        "a bean has no connection"  | [:]                                                                                                                       | [:]                                                                          | "unknown-connection" || "A consumer refers to the NATS connection 'missing', which is not configured with JetStream, see nats.missing.jetstream"
+    }
+
+    void "an injection which can not be satisfied fails: #problem"() {
+        given:
+        createExternalStream(nats.jetStreamManagement())
+        ApplicationContext applicationContext = startContext([
+                "nats.default.jetstream.streams.external.create-or-update"                 : "false",
+                "nats.default.jetstream.streams.external.consumers.audit.ordered"          : "true",
+                "nats.default.jetstream.streams.external.consumers.reader.create-or-update": "false",
+                "nats.default.jetstream.streams.external.consumers.twin.create-or-update"  : "false",
+                "nats.default.jetstream.streams.second.storage-type"                       : "Memory",
+                "nats.default.jetstream.streams.second.subjects"                           : ["second.>"],
+                "nats.default.jetstream.streams.second.consumers.twin.max-deliver"         : "1",
+                "nats.default.jetstream.streams.absent.create-or-update"                   : "false",
+                "nats.default.jetstream.streams.absent.consumers.orphan.ordered"           : "true"
+        ])
+
+        when:
+        lookup(applicationContext.getBean(Lookups))
+
+        then:
+        Exception e = thrown()
+        causes(e)*.message.any { it.contains(expected) }
+
+        cleanup:
+        applicationContext?.close()
+
+        where:
+        problem                       | lookup                                            || expected
+        "undeclared"                  | { Lookups it -> it.undeclared.get() }             || "The consumer 'unknown' is not declared for a stream on connection 'default'. Declare it under nats.default.jetstream.streams.<stream>.consumers or set the stream of @JetStreamConsumer to use an existing one"
+        "undeclared ordered"          | { Lookups it -> it.undeclaredOrdered.get() }      || "The ordered consumer 'unknown' is not declared for a stream on connection 'default'"
+        "declared for two streams"    | { Lookups it -> it.twin.get() }                   || "The consumer 'twin' on connection 'default' is declared for the streams "
+        "ordered injected as durable" | { Lookups it -> it.orderedAsDurable.get() }       || "The consumer 'audit' of stream 'external' on connection 'default' is ordered, inject an OrderedConsumerContext"
+        "durable injected as ordered" | { Lookups it -> it.durableAsOrdered.get() }       || "The consumer 'reader' of stream 'external' on connection 'default' is not ordered, inject a ConsumerContext"
+        "missing on the server"       | { Lookups it -> it.reader.get() }                 || "Could not get the consumer 'reader' of stream 'external' on connection 'default': "
+        "ordered on a missing stream" | { Lookups it -> it.orderedOnMissingStream.get() } || "Could not get the consumer 'orphan' of stream 'absent' on connection 'default': "
+    }
+
+    void "only annotated injection points get an undeclared consumer which exists on the server"() {
+        given:
+        JetStreamManagement jsm = nats.jetStreamManagement()
+        createExternalStream(jsm)
+        jsm.addOrUpdateConsumer("external", ConsumerConfiguration.builder().durable("existing").build())
+
+        when:
+        ApplicationContext applicationContext = startContext(["nats.default.jetstream.streams.external.create-or-update": "false"])
+
+        then:
+        applicationContext.getBean(Lookups).existing.get().consumerName == "existing"
+        !applicationContext.findBean(ConsumerContext).present
+        !applicationContext.findBean(OrderedConsumerContext).present
+        applicationContext.getBeansOfType(ConsumerContext).empty
+
+        cleanup:
+        applicationContext?.close()
     }
 
     void "environment variables override declared consumers without declaring another one"() {
@@ -173,6 +359,32 @@ class ConsumerConfigurationSpec extends AbstractJetstreamTest {
 
         cleanup:
         applicationContext?.close()
+    }
+
+    void "an indexed environment variable does not leave a list from a file active"() {
+        given:
+        JetStreamManagement jsm = nats.jetStreamManagement()
+        createExternalStream(jsm)
+        PropertySource file = PropertySource.of("file", [
+                "nats.default.addresses"                                                : "nats://localhost:${natsContainer.getMappedPort(4222)}".toString(),
+                "nats.default.jetstream.streams.external.create-or-update"              : "false",
+                "nats.default.jetstream.streams.external.consumers.reader.filter-subjects": ["external.old"]
+        ])
+        PropertySource variables = PropertySource.of(
+                "variables",
+                [NATS_DEFAULT_JETSTREAM_STREAMS_EXTERNAL_CONSUMERS_READER_FILTER_SUBJECTS_0: "external.new"],
+                PropertySource.PropertyConvention.ENVIRONMENT_VARIABLE)
+
+        when:
+        ApplicationContext.builder().propertySources(file, variables).start()
+
+        then:
+        Exception e = thrown()
+        causes(e)*.message.any {
+            it.contains("The list setting 'filter-subjects' of the consumer 'reader'")
+                    && it.contains("NATS_DEFAULT_JETSTREAM_STREAMS_EXTERNAL_CONSUMERS_READER_FILTER_SUBJECTS to a comma separated value")
+        }
+        jsm.getConsumerNames("external") == []
     }
 
     private static void createExternalStream(JetStreamManagement jsm) {
@@ -206,6 +418,91 @@ class ConsumerConfigurationSpec extends AbstractJetstreamTest {
         ConsumerContext userDefined(JetStream jetStream) {
             jetStream.getConsumerContext("gadgets", "gadget-reader")
         }
+    }
+
+    @Requires(property = "spec.name", value = "ConsumerConfigurationSpec")
+    @Factory
+    static class InvalidConsumers {
+
+        @Singleton
+        @Requires(property = "invalid-bean", value = "other-name")
+        @JetStreamConsumer(value = "coded", stream = "external")
+        ConsumerConfiguration otherName() {
+            ConsumerConfiguration.builder().durable("other").build()
+        }
+
+        @Singleton
+        @Requires(property = "invalid-bean", value = "push")
+        @JetStreamConsumer(value = "coded", stream = "external")
+        ConsumerConfiguration push() {
+            ConsumerConfiguration.builder().deliverSubject("external.push").build()
+        }
+
+        @Singleton
+        @Requires(property = "invalid-bean", value = "no-stream")
+        @JetStreamConsumer("coded")
+        ConsumerConfiguration noStream() {
+            ConsumerConfiguration.builder().build()
+        }
+
+        @Singleton
+        @Requires(property = "invalid-bean", value = "plain")
+        @JetStreamConsumer(value = "coded", stream = "external")
+        ConsumerConfiguration plain() {
+            ConsumerConfiguration.builder().build()
+        }
+
+        @Singleton
+        @Requires(property = "invalid-bean", value = "unknown-connection")
+        @JetStreamConsumer(value = "coded", stream = "external", connection = "missing")
+        ConsumerConfiguration unknownConnection() {
+            ConsumerConfiguration.builder().build()
+        }
+    }
+
+    @Requires(property = "spec.name", value = "ConsumerConfigurationSpec")
+    @Singleton
+    static class Lookups {
+
+        @Inject
+        @JetStreamConsumer("unknown")
+        BeanProvider<ConsumerContext> undeclared
+
+        @Inject
+        @JetStreamConsumer("unknown")
+        BeanProvider<OrderedConsumerContext> undeclaredOrdered
+
+        @Inject
+        @JetStreamConsumer("twin")
+        BeanProvider<ConsumerContext> twin
+
+        @Inject
+        @JetStreamConsumer("audit")
+        BeanProvider<ConsumerContext> orderedAsDurable
+
+        @Inject
+        @JetStreamConsumer("reader")
+        BeanProvider<OrderedConsumerContext> durableAsOrdered
+
+        @Inject
+        @JetStreamConsumer("reader")
+        BeanProvider<ConsumerContext> reader
+
+        @Inject
+        @JetStreamConsumer("orphan")
+        BeanProvider<OrderedConsumerContext> orderedOnMissingStream
+
+        @Inject
+        @JetStreamConsumer(value = "existing", stream = "external")
+        BeanProvider<ConsumerContext> existing
+
+        @Inject
+        @JetStreamConsumer("replay")
+        BeanProvider<OrderedConsumerContext> replay
+
+        @Inject
+        @JetStreamConsumer("later")
+        BeanProvider<OrderedConsumerContext> later
     }
 
     @Requires(property = "spec.name", value = "ConsumerConfigurationSpec")

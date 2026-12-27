@@ -79,6 +79,7 @@ final class DeclaredConsumers {
      * @return The configuration of the connection, which has JetStream
      */
     NatsConnectionFactoryConfig jetStreamConfiguration(String connection) {
+        consumerEntries.requireNoIndexedLists(connection);
         return beanContext.findBean(NatsConnectionFactoryConfig.class, Qualifiers.byName(connection))
             .filter(config -> config.getJetstream() != null)
             .orElseThrow(() -> new ConfigurationException("A consumer refers to the NATS connection '" + connection
@@ -93,7 +94,7 @@ final class DeclaredConsumers {
     List<DeclaredConsumer> of(NatsConnectionFactoryConfig config) {
         String connection = config.getName();
         Map<String, DeclaredConsumer> consumers = new LinkedHashMap<>();
-        for (StreamConfiguration stream : streams(config)) {
+        for (StreamConfiguration stream : Objects.requireNonNull(config.getJetstream()).getStreams()) {
             for (StreamConfiguration.ConsumerConfiguration consumer : consumerEntries.declared(connection, stream)) {
                 add(consumers, connection, fromConfiguration(connection, stream.getName(), consumer));
             }
@@ -108,10 +109,6 @@ final class DeclaredConsumers {
 
     static String describe(String connection, String stream, String name) {
         return "consumer '" + name + "' of stream '" + stream + "' on connection '" + connection + "'";
-    }
-
-    private static List<StreamConfiguration> streams(NatsConnectionFactoryConfig config) {
-        return config.getJetstream() == null ? List.of() : config.getJetstream().getStreams();
     }
 
     private boolean hasConfiguredConsumers(String connection) {
@@ -238,7 +235,7 @@ final class DeclaredConsumers {
         settings.put("priority-timeout", configuration.priorityTimeoutWasSet());
         List<String> unsupported = new ArrayList<>();
         settings.forEach((setting, set) -> {
-            if (set) {
+            if (Boolean.TRUE.equals(set)) {
                 unsupported.add(setting);
             }
         });

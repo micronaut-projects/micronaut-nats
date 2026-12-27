@@ -20,6 +20,7 @@ import io.micronaut.context.annotation.Factory;
 import io.micronaut.context.annotation.Prototype;
 import io.micronaut.context.annotation.Secondary;
 import io.micronaut.context.exceptions.ConfigurationException;
+import io.micronaut.context.exceptions.DisabledBeanException;
 import io.micronaut.core.annotation.AnnotationMetadata;
 import io.micronaut.core.annotation.Internal;
 import io.micronaut.core.util.StringUtils;
@@ -32,6 +33,7 @@ import io.nats.client.ConsumerContext;
 import io.nats.client.JetStream;
 import io.nats.client.JetStreamApiException;
 import io.nats.client.OrderedConsumerContext;
+import io.nats.client.api.OrderedConsumerConfiguration;
 import org.jspecify.annotations.Nullable;
 
 import java.io.IOException;
@@ -66,9 +68,6 @@ final class ConsumerContextFactory {
     @JetStreamConsumer("")
     ConsumerContext consumerContext(@Nullable InjectionPoint<?> injectionPoint) {
         Reference reference = Reference.of(injectionPoint);
-        if (reference == null) {
-            return null;
-        }
         JetStream jetStream = jetStream(reference);
         List<DeclaredConsumer> declared = declared(reference);
         Optional<DeclaredConsumer> consumer = single(reference, declared);
@@ -95,19 +94,17 @@ final class ConsumerContextFactory {
     @JetStreamConsumer("")
     OrderedConsumerContext orderedConsumerContext(@Nullable InjectionPoint<?> injectionPoint) {
         Reference reference = Reference.of(injectionPoint);
-        if (reference == null) {
-            return null;
-        }
         JetStream jetStream = jetStream(reference);
         List<DeclaredConsumer> declared = declared(reference);
         DeclaredConsumer consumer = single(reference, declared)
             .orElseThrow(() -> orderedNotDeclared(reference, declared));
-        if (!consumer.isOrdered()) {
+        OrderedConsumerConfiguration ordered = consumer.ordered();
+        if (ordered == null) {
             throw new ConfigurationException("The " + reference.describe(consumer.stream())
                 + " is not ordered, inject a ConsumerContext");
         }
         try {
-            return jetStream.getStreamContext(consumer.stream()).createOrderedConsumer(consumer.ordered());
+            return jetStream.getStreamContext(consumer.stream()).createOrderedConsumer(ordered);
         } catch (IOException | JetStreamApiException e) {
             throw unavailable(reference, consumer.stream(), declared, e);
         }
@@ -171,19 +168,18 @@ final class ConsumerContextFactory {
 
     private record Reference(String connection, String name, @Nullable String stream) {
 
-        static @Nullable Reference of(@Nullable InjectionPoint<?> injectionPoint) {
-            if (injectionPoint == null) {
-                return null;
-            }
-            AnnotationMetadata metadata = injectionPoint.getAnnotationMetadata();
-            if (!metadata.hasAnnotation(JetStreamConsumer.class)) {
-                return null;
-            }
+        static Reference of(@Nullable InjectionPoint<?> injectionPoint) {
+            AnnotationMetadata metadata = injectionPoint == null
+                ? AnnotationMetadata.EMPTY_METADATA
+                : injectionPoint.getAnnotationMetadata();
+            String name = metadata.stringValue(JetStreamConsumer.class)
+                .filter(StringUtils::isNotEmpty)
+                .orElseThrow(() -> new DisabledBeanException("A consumer context needs the name of a consumer"));
             return new Reference(
                 metadata.stringValue(NatsConnection.class, "connection")
                     .filter(StringUtils::isNotEmpty)
                     .orElse(NatsConnection.DEFAULT_CONNECTION),
-                metadata.stringValue(JetStreamConsumer.class).orElse(""),
+                name,
                 metadata.stringValue(JetStreamConsumer.class, "stream")
                     .filter(StringUtils::isNotEmpty)
                     .orElse(null));

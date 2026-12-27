@@ -436,13 +436,6 @@ public class NatsConnectionFactoryConfig {
         this.jetstream = jetstream;
     }
 
-    private static String requireText(String name, String kind, String key) {
-        if (name == null || name.isBlank()) {
-            throw new ConfigurationException("The name of the " + kind + " '" + key + "' must not be blank");
-        }
-        return name;
-    }
-
     /**
      * TLS Configuration.
      */
@@ -678,6 +671,13 @@ public class NatsConnectionFactoryConfig {
          */
         public void setObjectstore(List<ObjectStoreConfiguration> objectstore) {
             this.objectstore = objectstore;
+        }
+
+        private static String requireText(String name, String kind, String key) {
+            if (name == null || name.isBlank()) {
+                throw new ConfigurationException("The name of the " + kind + " '" + key + "' must not be blank");
+            }
+            return name;
         }
 
         /**
