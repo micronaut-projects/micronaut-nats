@@ -169,6 +169,7 @@ class NatsAcknowledgementSpec extends AbstractJetstreamTest {
             consumer.errors.size() == 1
             consumer.errors[0].cause instanceof UnsatisfiedArgumentException
         }
+        (consumer.errors[0].cause as UnsatisfiedArgumentException).argument.type == NatsJetStreamMetaData
         consumer.invocations.get() == 0
 
         cleanup:
