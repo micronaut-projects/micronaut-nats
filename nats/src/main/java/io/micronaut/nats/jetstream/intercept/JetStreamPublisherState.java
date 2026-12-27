@@ -36,17 +36,27 @@ class JetStreamPublisherState extends StaticPublisherState {
 
     private final ReactivePublisher reactivePublisher;
 
+    private final Optional<String> messageTtl;
+
+    private final Optional<Argument<?>> messageTtlArgument;
+
     /**
      * Default constructor.
      *
      * @param publisherState    The publisher context from nats
      * @param reactivePublisher The reactive publisher
      * @param publishOptions    The argument representing the publish options
+     * @param messageTtl        The static message ttl as header value
+     * @param messageTtlArgument The argument representing the message ttl
      */
     JetStreamPublisherState(StaticPublisherState publisherState,
         ReactivePublisher reactivePublisher,
-        Optional<Argument<?>> publishOptions) {
+        Optional<Argument<?>> publishOptions,
+        Optional<String> messageTtl,
+        Optional<Argument<?>> messageTtlArgument) {
         super(publisherState);
+        this.messageTtl = messageTtl;
+        this.messageTtlArgument = messageTtlArgument;
         this.publishOptions = publishOptions;
         this.reactivePublisher = reactivePublisher;
     }
@@ -56,6 +66,20 @@ class JetStreamPublisherState extends StaticPublisherState {
      */
     Optional<Argument<?>> getPublishOptions() {
         return publishOptions;
+    }
+
+    /**
+     * @return The static message ttl as header value
+     */
+    Optional<String> getMessageTtl() {
+        return messageTtl;
+    }
+
+    /**
+     * @return The message ttl argument
+     */
+    Optional<Argument<?>> getMessageTtlArgument() {
+        return messageTtlArgument;
     }
 
     /**
