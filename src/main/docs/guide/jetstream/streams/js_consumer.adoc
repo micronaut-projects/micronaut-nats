@@ -5,3 +5,17 @@ Unlike with core NATS which provides an at most once delivery guarantee of a mes
 Consumers can be push-based where messages will be delivered to a specified subject or pull-based which allows clients to request batches of messages on demand. The choice of what kind of consumer to use depends on the use-case but typically in the case of a client application that needs to get their own individual replay of messages from a stream you would use an 'ordered push consumer'. If there is a need to process messages and easily scale horizontally, you would use a 'pull consumer'.
 
 In addition to the choice of being push or pull, a consumer can also be ephemeral or durable. A consumer is considered durable when an explicit name is set on the Durable field when creating the consumer, otherwise it is considered ephemeral. Durables and ephemeral behave exactly the same except that an ephemeral will be automatically cleaned up (deleted) after a period of inactivity, specifically when there are no subscriptions bound to the consumer. By default, durables will remain even when there are periods of inactivity (unless InactiveThreshold is set explicitly).
+
+== Acknowledgement
+
+A listener method can declare an argument of type `NatsAcknowledgement` to control how a message is acknowledged:
+
+* `ack()` marks the message as processed.
+* `nack()` and `nackWithDelay(Duration)` ask the server to redeliver the message, immediately or after the delay.
+* `term()` tells the server to never redeliver the message.
+* `inProgress()` resets the ack wait timer for messages that take longer to process than the configured ack wait.
+* `ackSync(Duration)` acknowledges the message and waits for the server to confirm it.
+
+On core NATS messages these operations do nothing.
+
+An argument of type `io.nats.client.impl.NatsJetStreamMetaData` provides the delivery metadata of the message, such as `deliveredCount()`, the stream and consumer names and sequences. It is only available for JetStream messages.

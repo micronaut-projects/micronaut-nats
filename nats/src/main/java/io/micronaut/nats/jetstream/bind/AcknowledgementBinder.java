@@ -27,6 +27,7 @@ import jakarta.inject.Singleton;
 
 import java.time.Duration;
 import java.util.Optional;
+import java.util.concurrent.TimeoutException;
 
 /**
  * Binds an argument of type {@link Acknowledgement} from the {@link Message}.
@@ -60,6 +61,28 @@ public class AcknowledgementBinder<T extends Acknowledgement>
             @Override
             public void nackWithDelay(@NonNull Duration duration) {
                 source.nakWithDelay(duration);
+            }
+
+            @Override
+            public void term() throws MessageAcknowledgementException {
+                source.term();
+            }
+
+            @Override
+            public void inProgress() throws MessageAcknowledgementException {
+                source.inProgress();
+            }
+
+            @Override
+            public void ackSync(@NonNull Duration timeout) throws MessageAcknowledgementException {
+                try {
+                    source.ackSync(timeout);
+                } catch (TimeoutException e) {
+                    throw new MessageAcknowledgementException("Timed out waiting for the acknowledgement", e);
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                    throw new MessageAcknowledgementException("Interrupted while waiting for the acknowledgement", e);
+                }
             }
         };
 
