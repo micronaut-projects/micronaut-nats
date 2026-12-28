@@ -17,6 +17,7 @@ package io.micronaut.nats.rpc
 
 import io.micronaut.context.annotation.Requires
 import io.micronaut.nats.annotation.NatsClient
+import io.micronaut.nats.annotation.RequestTimeout
 import io.micronaut.nats.annotation.Subject
 import io.reactivex.rxjava3.core.Completable
 import reactor.core.publisher.Mono
@@ -40,4 +41,31 @@ interface Publisher {
 
     @Subject("rpc")
     Mono<Void> noRpcCallMono(String data)
+}
+
+@Requires(property = "spec.name", value = "RpcSpec")
+@NatsClient
+interface SilentPublisher {
+
+    @Subject("rpc.silent")
+    String call(String data)
+}
+
+@Requires(property = "spec.name", value = "RpcSpec")
+@NatsClient
+@RequestTimeout("30s")
+interface SlowPublisher {
+
+    @Subject("rpc.silent")
+    @RequestTimeout('${rpc.short-timeout}')
+    String callWithShortTimeout(String data)
+}
+
+@Requires(property = "spec.name", value = "RpcSpec")
+@NatsClient
+@RequestTimeout("3s")
+interface PatientPublisher {
+
+    @Subject("rpc.delayed")
+    String call(String data)
 }

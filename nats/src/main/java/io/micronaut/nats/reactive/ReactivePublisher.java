@@ -17,6 +17,9 @@ package io.micronaut.nats.reactive;
 
 import io.nats.client.Message;
 import org.reactivestreams.Publisher;
+import reactor.core.publisher.Mono;
+
+import java.time.Duration;
 
 /**
  * A generic contract publishing message reactively.
@@ -44,4 +47,16 @@ public interface ReactivePublisher {
      */
 
     Publisher<Message> publishAndReply(Message message);
+
+    /**
+     * Like {@link #publishAndReply(Message)}, but fails if no reply is received within the timeout.
+     *
+     * @param message The message to publish
+     * @param timeout How long to wait for the reply
+     * @return The publisher of the received reply
+     * @since 5.2.0
+     */
+    default Publisher<Message> publishAndReply(Message message, Duration timeout) {
+        return Mono.from(publishAndReply(message)).timeout(timeout);
+    }
 }

@@ -32,4 +32,10 @@ class Consumer {
     String echo(@Nullable String data) {
         return data?.toUpperCase()
     }
+
+    @Subject("rpc.delayed")
+    String delayedEcho(String data) {
+        sleep(600)
+        return data.toUpperCase()
+    }
 }

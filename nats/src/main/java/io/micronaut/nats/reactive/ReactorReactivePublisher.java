@@ -23,6 +23,8 @@ import io.nats.client.Message;
 import org.reactivestreams.Publisher;
 import reactor.core.publisher.Mono;
 
+import java.time.Duration;
+
 /**
  * @author jgrimm
  */
@@ -52,6 +54,12 @@ public class ReactorReactivePublisher implements ReactivePublisher {
     @Override
     public Publisher<Message> publishAndReply(Message message) {
         return connection.flatMap(con -> Mono.fromFuture(con.request(message)));
+    }
+
+    @Override
+    public Publisher<Message> publishAndReply(Message message, Duration timeout) {
+        return connection.flatMap(con -> Mono.fromFuture(con.requestWithTimeout(message, timeout)))
+            .timeout(timeout);
     }
 
 }

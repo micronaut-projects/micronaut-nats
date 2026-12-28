@@ -27,3 +27,38 @@ NOTE: If the reply publish fails for any reason, the original message will be re
 A method that returns a `CompletionStage` replies with what the stage completes with. No reply is sent for a `CompletionStage<Void>`.
 
 IMPORTANT: RPC consumer methods must never return a reactive type. Because the resulting publish needs to occur on the same thread and only a single item can be emitted, there is no value in doing so.
+
+== Timeouts
+
+A client method that waits for a reply fails if none arrives in time. How long it waits can be set with `@RequestTimeout` on the method or on the type:
+
+[source,java]
+----
+@NatsClient
+@RequestTimeout("2s") // <1>
+public interface ProductClient {
+
+    @Subject("product")
+    String send(String data);
+
+    @Subject("report")
+    @RequestTimeout("${app.report-timeout:30s}") // <2>
+    String report(String data);
+}
+----
+
+<1> The timeout of the methods of this client
+<2> A method can set its own, also from a property
+
+Or for all the clients of a connection, with `request-timeout`:
+
+[configuration]
+----
+nats:
+  default:
+    request-timeout: 2s
+----
+
+A timeout has to be a positive duration. Without one, jnats cancels a request that is still waiting at its `request-cleanup-interval`, 5 seconds by default.
+
+For a method that returns a reactive type, the timeout error is signalled on a Reactor thread that must not be blocked: move to another scheduler, for example with `publishOn`, before doing blocking work in reaction to it.
