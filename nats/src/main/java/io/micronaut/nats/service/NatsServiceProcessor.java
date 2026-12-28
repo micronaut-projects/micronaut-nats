@@ -77,6 +77,8 @@ public final class NatsServiceProcessor
 
     private final Duration gracePeriod;
 
+    private final NatsObservers observers;
+
     private final Map<BeanDefinition<?>, RunningNatsService> services = new ConcurrentHashMap<>();
 
     /**
@@ -85,17 +87,20 @@ public final class NatsServiceProcessor
      * @param exceptionHandler The exception handler to use if the service isn't a handler
      * @param blockingExecutor The executor to shut the endpoints down with
      * @param gracePeriod      How long a graceful shutdown processes the buffered requests
+     * @param observers        The observers of the requests
      */
     public NatsServiceProcessor(NatsBinderRegistry binderRegistry,
         NatsMessageSerDesRegistry serDesRegistry, NatsListenerExceptionHandler exceptionHandler,
         @Named(TaskExecutors.BLOCKING) ExecutorService blockingExecutor,
         @Property(name = GracefulShutdownConfiguration.PREFIX + ".grace-period",
-            defaultValue = "15s") Duration gracePeriod) {
+            defaultValue = "15s") Duration gracePeriod,
+        NatsObservers observers) {
         this.binderRegistry = binderRegistry;
         this.serDesRegistry = serDesRegistry;
         this.exceptionHandler = exceptionHandler;
         this.blockingExecutor = blockingExecutor;
         this.gracePeriod = gracePeriod;
+        this.observers = observers;
     }
 
     @Override
@@ -152,9 +157,11 @@ public final class NatsServiceProcessor
             beanContext.findBean(NatsConnectionFactoryConfig.class, Qualifiers.byName(connectionName))
                 .ifPresent(config -> builder.prefix(config.getServicePrefix()));
             String serviceType = NatsObservers.targetType(definition).getName();
+            String serviceName = annotation.stringValue("name").orElse("");
             endpoints.forEach((method, declaration) -> {
                 EndpointHandler handler = new EndpointHandler(bean, method, binderRegistry, serDesRegistry,
-                    exceptionHandler, results);
+                    exceptionHandler, results,
+                    () -> observers.serviceEndpoint(connectionName, serviceName, declaration.name()));
                 builder.addServiceEndpoint(running.endpoint(declaration, handler, serviceType));
             });
             running.start(builder);

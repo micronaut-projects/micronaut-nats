@@ -133,6 +133,26 @@ public final class NatsObservers {
     }
 
     /**
+     * @param connection The name of the connection
+     * @param service    The name of the service
+     * @param endpoint   The name of the endpoint
+     * @return The observation of a request which a {@code @NatsService} endpoint is about to handle
+     */
+    public NatsObservation serviceEndpoint(String connection, String service, String endpoint) {
+        return start(observer -> observer.serviceEndpoint(connection, service, endpoint));
+    }
+
+    /**
+     * @param connection The name of the connection
+     * @param service    The name of the service
+     * @param endpoint   The name of the endpoint
+     * @return The observation of a request which a {@code @NatsServiceClient} method is about to send
+     */
+    public NatsObservation serviceClient(String connection, String service, String endpoint) {
+        return start(observer -> observer.serviceClient(connection, service, endpoint));
+    }
+
+    /**
      * @param call  The publish or request of a client
      * @param start Starts the observation of the call
      * @param <T>   The type of the result of the call

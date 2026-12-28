@@ -30,12 +30,14 @@ import java.util.regex.Pattern;
  * @param body        The body of the reply
  * @param code        The error code, {@code null} for a successful reply
  * @param description The error description, {@code null} for a successful reply
+ * @param error       Why the endpoint replies with an error, {@code null} for a successful reply
  * @param failure     The unexpected error that the exception handler is given, if there is one
  * @since 5.2.0
  */
 record EndpointReply(byte @Nullable [] body,
                      @Nullable Integer code,
                      @Nullable String description,
+                     @Nullable Throwable error,
                      @Nullable NatsListenerException failure) {
 
     private static final int MAX_DESCRIPTION_LENGTH = 1024;
@@ -47,15 +49,15 @@ record EndpointReply(byte @Nullable [] body,
     private static final Pattern UNPRINTABLE = Pattern.compile("[^\\x20-\\x7E]");
 
     static EndpointReply success(byte @Nullable [] body) {
-        return new EndpointReply(body, null, null, null);
+        return new EndpointReply(body, null, null, null, null);
     }
 
-    static EndpointReply error(int code, String description, byte @Nullable [] body) {
-        return new EndpointReply(body, code, headerText(description), null);
+    static EndpointReply error(NatsServiceException error, byte @Nullable [] body) {
+        return new EndpointReply(body, error.getCode(), headerText(error.getDescription()), error, null);
     }
 
     static EndpointReply failed(int code, String description, NatsListenerException failure) {
-        return new EndpointReply(null, code, headerText(description), failure);
+        return new EndpointReply(null, code, headerText(description), failure.getCause(), failure);
     }
 
     void sendTo(EndpointRequest request) {

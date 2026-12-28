@@ -145,6 +145,10 @@ An endpoint that calls another service and doesn't catch its `NatsServiceErrorEx
 
 Where an application has both the service and the client of a contract, inject the client by its own type: the contract type matches both beans.
 
+== Metrics
+
+With Micrometer, the requests of the endpoints and the calls of the clients are timed, see <<metrics, Metrics>>.
+
 == Discovery
 
 The services can be listed and called with the link:https://github.com/nats-io/natscli[NATS CLI]:

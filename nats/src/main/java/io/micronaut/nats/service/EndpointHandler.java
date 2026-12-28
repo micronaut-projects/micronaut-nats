@@ -24,6 +24,7 @@ import io.micronaut.nats.bind.NatsBinderRegistry;
 import io.micronaut.nats.exception.NatsListenerException;
 import io.micronaut.nats.exception.NatsListenerExceptionHandler;
 import io.micronaut.nats.intercept.ListenerResults;
+import io.micronaut.nats.observation.NatsObservation;
 import io.micronaut.nats.serdes.NatsMessageSerDes;
 import io.micronaut.nats.serdes.NatsMessageSerDesRegistry;
 import io.nats.client.Message;
@@ -32,6 +33,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.util.concurrent.CompletableFuture;
+import java.util.function.Supplier;
 
 /**
  * Handles the requests of one endpoint: it binds the arguments, calls the method and replies. Each request with a reply
@@ -56,6 +58,8 @@ final class EndpointHandler {
 
     private final ListenerResults results;
 
+    private final Supplier<NatsObservation> observations;
+
     private final @Nullable Argument<?> resultType;
 
     private final boolean isVoid;
@@ -65,13 +69,15 @@ final class EndpointHandler {
                     NatsBinderRegistry binderRegistry,
                     NatsMessageSerDesRegistry serDesRegistry,
                     NatsListenerExceptionHandler exceptionHandler,
-                    ListenerResults results) {
+                    ListenerResults results,
+                    Supplier<NatsObservation> observations) {
         this.bean = bean;
         this.method = method;
         this.binderRegistry = binderRegistry;
         this.serDesRegistry = serDesRegistry;
         this.exceptionHandler = exceptionHandler;
         this.results = results;
+        this.observations = observations;
         this.resultType = ListenerResults.resultType(method);
         this.isVoid = resultType != null
             && (resultType.getType() == Void.class || resultType.getType() == void.class);
@@ -79,13 +85,25 @@ final class EndpointHandler {
 
     void handle(EndpointRequest request) {
         try {
+            NatsObservation observation = observations.get();
             EndpointReply reply = send(request, reply(request));
+            complete(observation, reply.error());
             NatsListenerException failure = reply.failure();
             if (failure != null) {
                 handleException(failure);
             }
         } finally {
             Thread.interrupted();
+        }
+    }
+
+    @SuppressWarnings("java:S1181")
+    private void complete(NatsObservation observation, @Nullable Throwable error) {
+        try {
+            observation.complete(error);
+        } catch (Throwable e) {
+            LOG.warn("Failed to complete the observation of the NATS endpoint {}.{}",
+                method.getDeclaringType().getName(), method.getMethodName(), e);
         }
     }
 
@@ -133,7 +151,7 @@ final class EndpointHandler {
     @SuppressWarnings("java:S1181")
     private EndpointReply serviceError(NatsServiceException error, EndpointRequest request) {
         try {
-            return EndpointReply.error(error.getCode(), error.getDescription(), serialize(error.getBody(), null));
+            return EndpointReply.error(error, serialize(error.getBody(), null));
         } catch (Throwable e) {
             return failed(500, "An error occurred serializing the body of the error", e, request);
         }

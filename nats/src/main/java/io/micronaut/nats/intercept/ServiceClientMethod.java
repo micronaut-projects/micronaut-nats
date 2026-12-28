@@ -37,6 +37,7 @@ import java.util.Optional;
  *
  * @param service      The name of the service
  * @param endpoint     The name of the endpoint
+ * @param connection   The name of the connection
  * @param subject      The subject of the endpoint
  * @param headers      The headers that the annotations of the method declare, to be copied for each request
  * @param bodyArgument The argument that is sent as the body, {@code null} to send an empty one
@@ -48,6 +49,7 @@ import java.util.Optional;
  */
 record ServiceClientMethod(String service,
                            String endpoint,
+                           String connection,
                            String subject,
                            Headers headers,
                            @Nullable Argument<?> bodyArgument,
