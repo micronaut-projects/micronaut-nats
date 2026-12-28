@@ -41,7 +41,7 @@ public class NatsMetricsConfigurationProperties {
     private Duration consumerInfoInterval = Duration.ofSeconds(30);
 
     /**
-     * @return Whether the NATS meters are registered. Defaults to {@code true}.
+     * @return Whether the NATS meters are registered. Defaults to true.
      */
     @Bindable(defaultValue = "true")
     public boolean isEnabled() {
@@ -56,7 +56,7 @@ public class NatsMetricsConfigurationProperties {
     }
 
     /**
-     * @return How often the gauges of the JetStream consumers are refreshed. Defaults to {@code 30s}, zero disables
+     * @return How often the gauges of the JetStream consumers are refreshed. Defaults to 30s, zero disables
      * these gauges.
      */
     @Bindable(defaultValue = "30s")
