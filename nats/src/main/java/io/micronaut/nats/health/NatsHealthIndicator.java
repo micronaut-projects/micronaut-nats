@@ -24,11 +24,13 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.TreeMap;
+import java.util.TreeSet;
 import java.util.function.Supplier;
 import java.util.regex.Pattern;
 
 import io.micronaut.context.BeanContext;
 import io.micronaut.context.BeanRegistration;
+import io.micronaut.context.annotation.Prototype;
 import io.micronaut.context.annotation.Requires;
 import io.micronaut.context.exceptions.BeanContextException;
 import io.micronaut.context.exceptions.BeanInstantiationException;
@@ -69,10 +71,11 @@ public class NatsHealthIndicator extends AbstractHealthIndicator<Map<String, Obj
     private static final String STATUS = "status";
     private static final String SERVERS = "servers";
     private static final String LAST_ERROR = "lastError";
-    private static final Pattern USER_INFO = Pattern.compile("://\\S*@");
+    private static final Pattern USER_INFO = Pattern.compile("(\\S*?://)?\\S*@");
     private static final String INVALID_CONFIGURATION = "The configuration of the connection is invalid";
 
     private final List<CheckedConnection> connections;
+    private final @Nullable String defaultConnection;
     private final List<OwnedConnection> ownedConnections = new ArrayList<>();
 
     /**
@@ -83,15 +86,20 @@ public class NatsHealthIndicator extends AbstractHealthIndicator<Map<String, Obj
     @Inject
     public NatsHealthIndicator(BeanContext beanContext, NatsJetStreamHealthConfiguration jetStreamConfiguration) {
         Map<String, CheckedConnection> byName = new TreeMap<>();
+        Set<String> primaries = new TreeSet<>();
         beanContext.getBeanDefinitions(Connection.class).stream()
             .sorted(Comparator.comparing(definition -> nameOf(definition).isEmpty()))
             .forEach(definition -> {
                 Optional<String> qualifier = nameOf(definition);
                 String name = uniqueName(qualifier.orElse(DEFAULT_NAME), byName.keySet());
-                byName.put(name, new CheckedConnection(name, definition.isPrimary(), connectionSupplier(beanContext, definition),
+                byName.put(name, new CheckedConnection(name, connectionSupplier(beanContext, definition),
                     () -> jetStreamConfiguration.isEnabled() ? jetStreamOptions(beanContext, qualifier) : Optional.empty()));
+                if (definition.isPrimary()) {
+                    primaries.add(name);
+                }
             });
         this.connections = List.copyOf(byName.values());
+        this.defaultConnection = defaultConnection(byName.keySet(), primaries);
     }
 
     /**
@@ -103,7 +111,8 @@ public class NatsHealthIndicator extends AbstractHealthIndicator<Map<String, Obj
      */
     @Deprecated(since = "5.2.0")
     public NatsHealthIndicator(Connection connection) {
-        this.connections = List.of(new CheckedConnection(DEFAULT_NAME, true, () -> connection, Optional::empty));
+        this.connections = List.of(new CheckedConnection(DEFAULT_NAME, () -> connection, Optional::empty));
+        this.defaultConnection = DEFAULT_NAME;
     }
 
     @Override
@@ -115,7 +124,7 @@ public class NatsHealthIndicator extends AbstractHealthIndicator<Map<String, Obj
             Map<String, Object> details = new LinkedHashMap<>();
             allUp &= check(checked, details);
             connectionDetails.put(checked.name(), details);
-            if (details.containsKey(SERVERS) && (checked.primary() || connections.size() == 1)) {
+            if (details.containsKey(SERVERS) && checked.name().equals(defaultConnection)) {
                 information.put(SERVERS, details.get(SERVERS));
             }
         }
@@ -167,7 +176,7 @@ public class NatsHealthIndicator extends AbstractHealthIndicator<Map<String, Obj
             connection.jetStreamManagement(options).getAccountStatistics();
             details.put("jetstream", Map.of(STATUS, HealthStatus.NAME_UP));
             return true;
-        } catch (IOException | JetStreamApiException e) {
+        } catch (IOException | JetStreamApiException | IllegalStateException e) {
             String error = describe(e);
             LOG.warn("JetStream is not available on the NATS connection [{}]: {}", name, error);
             details.put("jetstream", Map.of(STATUS, HealthStatus.NAME_DOWN, LAST_ERROR, error));
@@ -179,7 +188,7 @@ public class NatsHealthIndicator extends AbstractHealthIndicator<Map<String, Obj
      * Masks all that precedes the host of an address, as jnats does not recognize a password with a slash.
      */
     private static String maskCredentials(String text) {
-        return USER_INFO.matcher(text).replaceAll("://***@");
+        return USER_INFO.matcher(text).replaceAll("$1***@");
     }
 
     /**
@@ -196,12 +205,12 @@ public class NatsHealthIndicator extends AbstractHealthIndicator<Map<String, Obj
     }
 
     private Supplier<Connection> connectionSupplier(BeanContext beanContext, BeanDefinition<Connection> definition) {
-        if (definition.isSingleton()) {
-            return () -> beanContext.getBean(definition);
+        if (isCreatedPerLookup(definition)) {
+            OwnedConnection owned = new OwnedConnection(beanContext, definition);
+            ownedConnections.add(owned);
+            return owned;
         }
-        OwnedConnection owned = new OwnedConnection(beanContext, definition);
-        ownedConnections.add(owned);
-        return owned;
+        return () -> beanContext.getBean(definition);
     }
 
     private static Optional<JetStreamOptions> jetStreamOptions(BeanContext beanContext, Optional<String> name) {
@@ -221,6 +230,19 @@ public class NatsHealthIndicator extends AbstractHealthIndicator<Map<String, Obj
             : definition.stringValue(AnnotationUtil.NAMED);
     }
 
+    private static boolean isCreatedPerLookup(BeanDefinition<Connection> definition) {
+        return !definition.isSingleton()
+            && definition.getScopeName().filter(scope -> !scope.equals(Prototype.class.getName())).isEmpty();
+    }
+
+    private static @Nullable String defaultConnection(Set<String> names, Set<String> primaries) {
+        if (names.contains(DEFAULT_NAME)) {
+            return DEFAULT_NAME;
+        }
+        Set<String> candidates = primaries.isEmpty() ? names : primaries;
+        return candidates.size() == 1 ? candidates.iterator().next() : null;
+    }
+
     private static String uniqueName(String name, Set<String> taken) {
         String unique = name;
         for (int i = 2; taken.contains(unique); i++) {
@@ -229,12 +251,12 @@ public class NatsHealthIndicator extends AbstractHealthIndicator<Map<String, Obj
         return unique;
     }
 
-    private record CheckedConnection(String name, boolean primary, Supplier<Connection> connection,
+    private record CheckedConnection(String name, Supplier<Connection> connection,
                                      Supplier<Optional<JetStreamOptions>> jetStream) {
     }
 
     /**
-     * A connection that is not a singleton: it is created once for this indicator, and destroyed with it.
+     * A connection without a scope that keeps it: it is created once for this indicator, and destroyed with it.
      */
     private static final class OwnedConnection implements Supplier<Connection> {
 

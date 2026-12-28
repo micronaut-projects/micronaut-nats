@@ -144,6 +144,44 @@ class NatsHealthIndicatorSpec extends AbstractNatsTest {
         factory.opened[0].status == Connection.Status.CLOSED
     }
 
+    void "test a connection that drains during the check does not hide the default connection"() {
+        given:
+        String address = "nats://localhost:${natsContainer.getMappedPort(4222)}"
+        ApplicationContext context = startContext([
+                "nats.broken.addresses"                 : [address],
+                "nats.broken.jetstream.request-timeout" : "2s",
+                "endpoints.health.nats.jetstream.enabled": true,
+                "test.draining"                         : true
+        ])
+
+        when:
+        HealthResult result = Mono.from(context.getBean(NatsHealthIndicator).result).block()
+
+        then:
+        result.status == HealthStatus.DOWN
+        result.details.servers == [address]
+        result.details.connections.values().any { it.jetstream?.lastError?.contains("draining") }
+        result.details.connections.default.status == "CONNECTED"
+
+        cleanup:
+        context.close()
+    }
+
+    @Factory
+    @Requires(property = "test.draining")
+    static class DrainingConnectionFactory {
+
+        @Singleton
+        @Primary
+        @Named("broken")
+        Connection connection() {
+            [getStatus          : { Connection.Status.CONNECTED },
+             getServers         : { ["nats://broken:4222"] },
+             getLastError       : { "" },
+             jetStreamManagement: { options -> throw new IllegalStateException("The connection is draining") }] as Connection
+        }
+    }
+
     @Factory
     @Requires(property = "test.unscoped")
     static class UnscopedConnectionFactory {
