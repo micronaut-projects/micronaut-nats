@@ -17,9 +17,12 @@ package io.micronaut.nats.intercept;
 
 import io.micronaut.core.annotation.Internal;
 import io.micronaut.core.async.publisher.Publishers;
+import io.micronaut.core.bind.DefaultExecutableBinder;
 import io.micronaut.core.convert.ConversionService;
 import io.micronaut.core.type.Argument;
 import io.micronaut.core.type.ReturnType;
+import io.micronaut.core.util.KotlinUtils;
+import io.micronaut.inject.ExecutableMethod;
 import org.jspecify.annotations.Nullable;
 import org.reactivestreams.Publisher;
 import reactor.core.publisher.Flux;
@@ -36,7 +39,8 @@ import java.util.concurrent.ExecutionException;
 
 /**
  * The results of listener methods, which an asynchronous one returns as a {@link CompletionStage} or as a
- * {@link Publisher}, or a type that converts to one.
+ * {@link Publisher}, or a type that converts to one. A {@code suspend} one that suspends passes it to its
+ * continuation.
  *
  * @since 5.2.0
  */
@@ -76,6 +80,37 @@ public final class ListenerResults {
         }
     }
 
+    /**
+     * @param method    A {@code suspend} listener
+     * @param suspended Completed with the result of the listener, if it suspends
+     * @param <S>       The type of the source that the other arguments are bound from
+     * @return A binder that calls the listener with a continuation that completes the future
+     */
+    public static <S> DefaultExecutableBinder<S> continuationBinder(ExecutableMethod<?, ?> method,
+            CompletableFuture<Object> suspended) {
+        Argument<?>[] arguments = method.getArguments();
+        return new DefaultExecutableBinder<>(
+            Map.of(arguments[arguments.length - 1], new ListenerContinuation(suspended)));
+    }
+
+    /**
+     * Like {@link #await(Object, ConversionService)}, for a listener that can be a {@code suspend} function. Stopping
+     * the consumer ends the wait for a suspended function, but does not cancel its coroutine.
+     *
+     * @param returnedValue     The value that the listener returned
+     * @param suspended         Completed with the result of a {@code suspend} listener that suspends, {@code null} for
+     *                          any other listener
+     * @param conversionService Converts reactive types to a publisher
+     * @return The result of the listener
+     * @throws Exception The failure of the listener, or a {@link StoppedException} if the consumer was stopped
+     */
+    @SuppressWarnings("java:S112") // the listener can fail with any exception
+    public static @Nullable Object await(@Nullable Object returnedValue,
+            @Nullable CompletableFuture<Object> suspended, ConversionService conversionService) throws Exception {
+        boolean isSuspended = suspended != null && KotlinUtils.isKotlinCoroutineSuspended(returnedValue);
+        return await(isSuspended ? get(suspended) : returnedValue, conversionService);
+    }
+
     @SuppressWarnings("java:S112")
     private static @Nullable Object get(CompletableFuture<?> future) throws Exception {
         try {
@@ -89,6 +124,26 @@ public final class ListenerResults {
             }
             throw cause instanceof Exception exception ? exception : e;
         }
+    }
+
+    /**
+     * @param method A listener
+     * @return The type of its result, or {@code null} if its declared type doesn't tell
+     */
+    @SuppressWarnings("java:S1452") // a listener can return any type
+    public static @Nullable Argument<?> resultType(ExecutableMethod<?, ?> method) {
+        if (!method.isSuspend()) {
+            return resultType(method.getReturnType());
+        }
+        Argument<?>[] arguments = method.getArguments();
+        Argument<?> declared = arguments[arguments.length - 1].getFirstTypeVariable().orElse(null);
+        if (declared == null) {
+            return null;
+        }
+        if (declared.getType().getName().equals("kotlin.Unit")) {
+            return Argument.VOID_OBJECT;
+        }
+        return resultType(ReturnType.of(declared.getType(), declared.getTypeParameters()));
     }
 
     /**

@@ -12,6 +12,8 @@ A method can return a `CompletionStage`, such as a `CompletableFuture`. It is wa
 
 A method can also return a reactive type, that is a `Publisher` or a type that converts to one, such as a `Mono`, a `Flux` or, with `micronaut-rxjava3`, an RxJava `Single`. It is subscribed to and waited for until it completes, and its first item is the result of the method. A publisher that never completes keeps the listener from the next message, until the consumer is stopped, which cancels the subscription.
 
+A Kotlin `suspend` function is waited for in the same way. It resumes on `Dispatchers.Default`, if `kotlinx-coroutines-core` is on the classpath. Stopping a consumer does not cancel a `suspend` listener.
+
 To go on with the next message without waiting, return `void`.
 
 NOTE: With `use-dispatcher-with-executor` the messages are handled on the threads of an executor, several at a time. A thread waits for the result of its own message only.

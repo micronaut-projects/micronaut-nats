@@ -28,6 +28,21 @@ A method that returns a `CompletionStage` replies with what the stage completes 
 
 NOTE: A request has one reply. A `Flux` that emits several items runs until it completes, and its first item is the reply that is sent then.
 
+A Kotlin `suspend` function replies with what it returns. A function that returns `Unit` sends no reply.
+
+[source,kotlin]
+----
+@NatsListener
+class ProductListener {
+
+    @Subject("product")
+    suspend fun receive(data: String): String {
+        delay(100)
+        return data.uppercase()
+    }
+}
+----
+
 == Timeouts
 
 A client method that waits for a reply fails if none arrives in time. How long it waits can be set with `@RequestTimeout` on the method or on the type:
