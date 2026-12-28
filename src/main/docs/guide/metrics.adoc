@@ -28,6 +28,16 @@ dependency:micronaut-micrometer-core[groupId="io.micronaut.micrometer"]
 |`connection`, `subject`, `listener`, `result`, `exception`
 |The messages of the `@NatsListener` methods
 
+|`nats.producer.duration`
+|Timer
+|`connection`, `client`, `result`, `exception`
+|The publishes of the `@NatsClient` methods, until the message is handed to the connection
+
+|`nats.producer.request.duration`
+|Timer
+|`connection`, `client`, `result`, `exception`
+|The requests of the `@NatsClient` methods, until the reply is deserialized or the request fails
+
 |`nats.jetstream.listener.duration`
 |Timer
 |`connection`, `stream`, `consumer`, `listener`, `result`, `exception`
@@ -46,13 +56,13 @@ dependency:micronaut-micrometer-core[groupId="io.micronaut.micrometer"]
 
 The `subject` tag is the subscribed subject, such as `orders.*`. The `listener` and `client` tags are the simple name of the class and the method, such as `OrderListener.receive`. The `consumer` tag of a `@PushConsumer` without a durable is `none`.
 
-The `result` tag is `success` or `failure`, and the `exception` tag is the simple name of the class of the exception, or `none` on success. A message whose arguments can not be bound is a failure too, and so is a cancelled publish, with a `CancellationException`.
+The `result` tag is `success` or `failure`, and the `exception` tag is the simple name of the class of the exception, or `none` on success. A message whose arguments can not be bound is a failure too, and so is a cancelled publish or request, with a `CancellationException`.
 
-The timer of a listener method includes a returned `CompletionStage`, and a failure of the stage counts as a failure of the message. For `@NatsListener` and `@PushConsumer` methods this also applies to publishers and Kotlin `suspend` functions.
+The timer of a `@NatsListener`, `@JetStreamConsumer` or `@PushConsumer` method includes a returned `CompletionStage` or publisher, and lasts until a Kotlin `suspend` function has its result. A failure of any of these counts as a failure of the message.
 
-A `@JetStreamClient` call whose body can not be serialized fails before anything is sent, and is not counted.
+A `@NatsClient` or `@JetStreamClient` call whose body can not be serialized fails before anything is sent, and is not counted. Neither is a request whose request timeout is invalid.
 
-Publishes of `@NatsClient` methods and publishes with the `Connection` or `JetStream` beans are not timed.
+Publishes and requests with the `Connection` or `JetStream` beans are not timed.
 
 == Consumer gauges
 

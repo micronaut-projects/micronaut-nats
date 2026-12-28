@@ -15,9 +15,11 @@ import io.micronaut.aop.MethodInterceptor
 import io.micronaut.aop.MethodInvocationContext
 import io.micronaut.context.annotation.Requires
 import io.micronaut.messaging.annotation.MessageBody
+import io.micronaut.nats.annotation.NatsClient
 import io.micronaut.nats.annotation.NatsListener
 import io.micronaut.nats.annotation.Subject
 import io.micronaut.nats.exception.NatsClientException
+import io.micronaut.nats.exception.NatsNoRespondersException
 import io.micronaut.nats.jetstream.AbstractJetstreamTest
 import io.micronaut.nats.jetstream.JetStreamConsumerRegistry
 import io.micronaut.nats.jetstream.annotation.JetStreamClient
@@ -264,6 +266,36 @@ class NatsMetricsSpec extends AbstractJetstreamTest {
         context.close()
     }
 
+    void "each publish and request of a NATS client is timed with its outcome"() {
+        given:
+        ApplicationContext context = startContext()
+        CoreClient client = context.getBean(CoreClient)
+        MeterRegistry registry = context.getBean(MeterRegistry)
+        Connection connection = context.getBean(Connection)
+        connection.createDispatcher({ message -> connection.publish(message.replyTo, message.data) })
+                .subscribe("metrics.echo")
+
+        when:
+        client.publish("one".bytes)
+        String reply = client.request("two")
+
+        then:
+        reply == "two"
+        clientTimer(registry, "nats.producer.duration", "publish", "success", "none").count() == 1
+        clientTimer(registry, "nats.producer.request.duration", "request", "success", "none").count() == 1
+
+        when:
+        client.unanswered("three")
+
+        then:
+        thrown(NatsNoRespondersException)
+        clientTimer(registry, "nats.producer.request.duration", "unanswered", "failure", "NatsNoRespondersException")
+                .count() == 1
+
+        cleanup:
+        context.close()
+    }
+
     void "the pending messages of the durable consumers are gauged"() {
         given:
         Connection setup = Nats.connect("nats://localhost:${natsContainer.getMappedPort(4222)}")
@@ -369,6 +401,14 @@ class NatsMetricsSpec extends AbstractJetstreamTest {
     private static Timer publishTimer(MeterRegistry registry, String method, String result, String exception) {
         return registry.find("nats.jetstream.producer.duration")
                 .tags("connection", "default", "client", "MetricsClient." + method,
+                        "result", result, "exception", exception)
+                .timer()
+    }
+
+    private static Timer clientTimer(MeterRegistry registry, String timer, String method, String result,
+                                     String exception) {
+        return registry.find(timer)
+                .tags("connection", "default", "client", "CoreClient." + method,
                         "result", result, "exception", exception)
                 .timer()
     }
@@ -481,6 +521,20 @@ class NatsMetricsSpec extends AbstractJetstreamTest {
 
         @Subject("metrics.unbound")
         PublishAck unbound(@MessageBody byte[] data)
+    }
+
+    @NatsClient
+    @Requires(property = "spec.name", value = "NatsMetricsSpec")
+    static interface CoreClient {
+
+        @Subject("metrics.published")
+        void publish(byte[] data)
+
+        @Subject("metrics.echo")
+        String request(String data)
+
+        @Subject("metrics.nobody")
+        String unanswered(String data)
     }
 
     @Around

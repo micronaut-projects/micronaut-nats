@@ -30,7 +30,6 @@ import io.micronaut.nats.intercept.StaticPublisherState;
 import io.micronaut.nats.jetstream.annotation.JetStreamClient;
 import io.micronaut.nats.jetstream.annotation.MessageTtl;
 import io.micronaut.nats.jetstream.reactive.ReactivePublisher;
-import io.micronaut.nats.observation.NatsObservation;
 import io.micronaut.nats.observation.NatsObservers;
 import io.micronaut.nats.serdes.NatsMessageSerDesRegistry;
 import io.micronaut.scheduling.TaskExecutors;
@@ -51,8 +50,6 @@ import java.util.Arrays;
 import java.util.Collections;
 import java.util.Map;
 import java.util.Optional;
-import java.util.concurrent.CancellationException;
-import java.util.concurrent.CompletionException;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 
@@ -181,8 +178,9 @@ public class JetStreamIntroductionAdvice extends AbstractIntroductionAdvice impl
                     reactive = Mono.from(reactivePublisher.publish(message));
                 }
 
-                reactive = observed(reactive, publisherState.getConnection(),
-                    context.getDeclaringType().getSimpleName() + "." + context.getMethodName());
+                String client = context.getDeclaringType().getSimpleName() + "." + context.getMethodName();
+                reactive = NatsObservers.observed(reactive,
+                    () -> observers.jetStreamPublish(publisherState.getConnection(), client));
 
                 reactive = reactive.onErrorMap(throwable -> new NatsClientException(
                     String.format(
@@ -278,22 +276,6 @@ public class JetStreamIntroductionAdvice extends AbstractIntroductionAdvice impl
     private static NatsClientException invalidTtl(Object value, Exception cause) {
         String message = "The message ttl [" + value + "] is not a duration like [10s] or [never]";
         return cause == null ? new NatsClientException(message) : new NatsClientException(message, cause);
-    }
-
-    private Mono<PublishAck> observed(Mono<PublishAck> publish, String connection, String client) {
-        return Mono.defer(() -> {
-            NatsObservation observation = observers.jetStreamPublish(connection, client);
-            return publish
-                .doOnSuccess(ack -> observation.complete(null))
-                .doOnError(error -> observation.complete(unwrap(error)))
-                .doOnCancel(() -> observation.complete(new CancellationException()));
-        });
-    }
-
-    private static Throwable unwrap(Throwable error) {
-        Throwable cause = error.getCause();
-        boolean wrapper = error instanceof CompletionException || error.getClass() == RuntimeException.class;
-        return wrapper && cause != null ? unwrap(cause) : error;
     }
 
 }

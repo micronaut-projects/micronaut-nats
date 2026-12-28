@@ -31,10 +31,11 @@ import org.jspecify.annotations.Nullable;
 import static io.micronaut.configuration.metrics.micrometer.MeterRegistryFactory.MICRONAUT_METRICS_BINDERS;
 
 /**
- * Times the listener methods as {@code nats.listener.duration} and {@code nats.jetstream.listener.duration}, and the
- * publishes of the JetStream clients until their acknowledgement as {@code nats.jetstream.producer.duration}. The
- * timers are tagged with the {@code result}, {@code success} or {@code failure}, and the {@code exception}, which is
- * {@code none} on success. Disable them with {@code micronaut.metrics.binders.nats.enabled: false}.
+ * Times the listener methods as {@code nats.listener.duration} and {@code nats.jetstream.listener.duration}, the
+ * publishes and requests of the NATS clients as {@code nats.producer.duration} and
+ * {@code nats.producer.request.duration}, and the publishes of the JetStream clients until their acknowledgement as
+ * {@code nats.jetstream.producer.duration}. The timers are tagged with the {@code result}, {@code success} or
+ * {@code failure}, and the {@code exception}, which is {@code none} on success. Disable them with {@code micronaut.metrics.binders.nats.enabled: false}.
  *
  * @author Joachim Grimm
  * @since 5.2.0
@@ -47,6 +48,7 @@ final class MicrometerNatsObserver implements NatsObserver {
 
     private static final String CONNECTION = "connection";
     private static final String LISTENER = "listener";
+    private static final String CLIENT = "client";
 
     private final BeanProvider<MeterRegistry> meterRegistryProvider;
 
@@ -63,6 +65,16 @@ final class MicrometerNatsObserver implements NatsObserver {
     }
 
     @Override
+    public NatsObservation publish(String connection, String client) {
+        return time("nats.producer.duration", Tags.of(CONNECTION, connection, CLIENT, client));
+    }
+
+    @Override
+    public NatsObservation request(String connection, String client) {
+        return time("nats.producer.request.duration", Tags.of(CONNECTION, connection, CLIENT, client));
+    }
+
+    @Override
     public NatsObservation jetStreamListener(String connection, String stream, String consumer, String listener) {
         return time("nats.jetstream.listener.duration",
             Tags.of(CONNECTION, connection, "stream", stream, "consumer", consumer, LISTENER, listener));
@@ -70,7 +82,7 @@ final class MicrometerNatsObserver implements NatsObserver {
 
     @Override
     public NatsObservation jetStreamPublish(String connection, String client) {
-        return time("nats.jetstream.producer.duration", Tags.of(CONNECTION, connection, "client", client));
+        return time("nats.jetstream.producer.duration", Tags.of(CONNECTION, connection, CLIENT, client));
     }
 
     private NatsObservation time(String name, Tags tags) {

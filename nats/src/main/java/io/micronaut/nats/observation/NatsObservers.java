@@ -24,11 +24,15 @@ import jakarta.inject.Singleton;
 import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import reactor.core.publisher.Mono;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.CancellationException;
+import java.util.concurrent.CompletionException;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Function;
+import java.util.function.Supplier;
 
 /**
  * All {@link NatsObserver} beans. A failing observer is logged, so that it never affects a message, and each
@@ -84,6 +88,24 @@ public final class NatsObservers {
 
     /**
      * @param connection The name of the connection
+     * @param client     The client method
+     * @return The observation of a message which a {@code @NatsClient} method is about to publish
+     */
+    public NatsObservation publish(String connection, String client) {
+        return start(observer -> observer.publish(connection, client));
+    }
+
+    /**
+     * @param connection The name of the connection
+     * @param client     The client method
+     * @return The observation of a request which a {@code @NatsClient} method is about to send
+     */
+    public NatsObservation request(String connection, String client) {
+        return start(observer -> observer.request(connection, client));
+    }
+
+    /**
+     * @param connection The name of the connection
      * @param stream     The name of the stream
      * @param consumer   The name of the consumer
      * @param listener   The listener method
@@ -100,6 +122,28 @@ public final class NatsObservers {
      */
     public NatsObservation jetStreamPublish(String connection, String client) {
         return start(observer -> observer.jetStreamPublish(connection, client));
+    }
+
+    /**
+     * @param call  The publish or request of a client
+     * @param start Starts the observation of the call
+     * @param <T>   The type of the result of the call
+     * @return The call, which is observed from each subscription until its outcome
+     */
+    public static <T> Mono<T> observed(Mono<T> call, Supplier<NatsObservation> start) {
+        return Mono.defer(() -> {
+            NatsObservation observation = start.get();
+            return call
+                .doOnSuccess(result -> observation.complete(null))
+                .doOnError(error -> observation.complete(unwrap(error)))
+                .doOnCancel(() -> observation.complete(new CancellationException()));
+        });
+    }
+
+    private static Throwable unwrap(Throwable error) {
+        Throwable cause = error.getCause();
+        boolean wrapper = error instanceof CompletionException || error.getClass() == RuntimeException.class;
+        return wrapper && cause != null ? unwrap(cause) : error;
     }
 
     private NatsObservation start(Function<NatsObserver, NatsObservation> start) {

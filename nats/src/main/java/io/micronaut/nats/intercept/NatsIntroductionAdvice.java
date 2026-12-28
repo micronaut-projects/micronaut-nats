@@ -29,11 +29,13 @@ import io.micronaut.nats.annotation.NatsClient;
 import io.micronaut.nats.annotation.RequestTimeout;
 import io.micronaut.nats.connect.NatsConnectionFactoryConfig;
 import io.micronaut.nats.exception.NatsClientException;
+import io.micronaut.nats.observation.NatsObservers;
 import io.micronaut.nats.reactive.ReactivePublisher;
 import io.micronaut.nats.serdes.NatsMessageSerDes;
 import io.micronaut.nats.serdes.NatsMessageSerDesRegistry;
 import io.micronaut.scheduling.TaskExecutors;
 import io.nats.client.Message;
+import jakarta.inject.Inject;
 import jakarta.inject.Named;
 import jakarta.inject.Singleton;
 import org.reactivestreams.Publisher;
@@ -64,6 +66,27 @@ public class NatsIntroductionAdvice extends AbstractIntroductionAdvice implement
 
     private final Map<ExecutableMethod<?, ?>, Optional<Duration>> requestTimeouts = new ConcurrentHashMap<>();
 
+    private final NatsObservers observers;
+
+    /**
+     * Constructor without observers, so there are no metrics of the publishes and requests.
+     *
+     * @param beanContext       The bean context
+     * @param conversionService The conversion service
+     * @param serDesRegistry    The serialization/deserialization registry
+     * @param executorService   The executor to execute reactive operations on
+     * @deprecated Use
+     * {@link #NatsIntroductionAdvice(BeanContext, ConversionService, NatsMessageSerDesRegistry, ExecutorService,
+     * NatsObservers)}
+     */
+    @Deprecated(since = "5.2.0")
+    public NatsIntroductionAdvice(BeanContext beanContext,
+                                  ConversionService conversionService,
+                                  NatsMessageSerDesRegistry serDesRegistry,
+                                  @Named(TaskExecutors.BLOCKING) ExecutorService executorService) {
+        this(beanContext, conversionService, serDesRegistry, executorService, NatsObservers.NONE);
+    }
+
     /**
      * Default constructor.
      *
@@ -71,12 +94,17 @@ public class NatsIntroductionAdvice extends AbstractIntroductionAdvice implement
      * @param conversionService The conversion service
      * @param serDesRegistry    The serialization/deserialization registry
      * @param executorService   The executor to execute reactive operations on
+     * @param observers         The observers of the publishes and requests
+     * @since 5.2.0
      */
+    @Inject
     public NatsIntroductionAdvice(BeanContext beanContext,
                                   ConversionService conversionService,
                                   NatsMessageSerDesRegistry serDesRegistry,
-                                  @Named(TaskExecutors.BLOCKING) ExecutorService executorService) {
+                                  @Named(TaskExecutors.BLOCKING) ExecutorService executorService,
+                                  NatsObservers observers) {
         super(beanContext, executorService, conversionService, serDesRegistry);
+        this.observers = observers;
     }
 
     @Override
@@ -100,19 +128,22 @@ public class NatsIntroductionAdvice extends AbstractIntroductionAdvice implement
                     rpc = !context.getReturnType().asArgument().isVoid();
                 }
 
+                String client = context.getDeclaringType().getSimpleName() + "." + context.getMethodName();
                 Mono<?> reactive;
                 if (rpc) {
-                    reactive = Mono.from(publishAndReply(context.getExecutableMethod(), publisherState, message))
-                        .flatMap(response -> {
-                            Object deserialized =
-                                deserialize(response, publisherState.getDataType(),
-                                    publisherState.getDataType());
-                            if (deserialized == null) {
-                                return Mono.empty();
-                            } else {
-                                return Mono.just(deserialized);
-                            }
-                        });
+                    reactive = NatsObservers.observed(
+                        Mono.from(publishAndReply(context.getExecutableMethod(), publisherState, message))
+                            .flatMap(response -> {
+                                Object deserialized =
+                                    deserialize(response, publisherState.getDataType(),
+                                        publisherState.getDataType());
+                                if (deserialized == null) {
+                                    return Mono.empty();
+                                } else {
+                                    return Mono.just(deserialized);
+                                }
+                            }),
+                        () -> observers.request(publisherState.getConnection(), client));
 
                     if (interceptedMethod.resultType()
                         == InterceptedMethod.ResultType.SYNCHRONOUS) {
@@ -134,7 +165,8 @@ public class NatsIntroductionAdvice extends AbstractIntroductionAdvice implement
                     if (LOG.isDebugEnabled()) {
                         LOG.debug("Sending the message. {}", context);
                     }
-                    reactive = Mono.from(reactivePublisher.publish(message))
+                    reactive = NatsObservers.observed(Mono.from(reactivePublisher.publish(message)),
+                            () -> observers.publish(publisherState.getConnection(), client))
                         .onErrorMap(throwable -> new NatsClientException(
                             String.format(
                                 "Failed to publish a message with subject: [%s]",
