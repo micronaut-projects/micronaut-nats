@@ -15,8 +15,11 @@
  */
 package io.micronaut.nats.intercept
 
+import io.micronaut.core.convert.ConversionService
 import io.micronaut.core.type.Argument
 import io.micronaut.core.type.ReturnType
+import org.reactivestreams.Publisher
+import reactor.core.publisher.Flux
 import spock.lang.Specification
 
 import java.util.concurrent.CompletableFuture
@@ -26,7 +29,7 @@ class ListenerResultsSpec extends Specification {
 
     void "a value that is no stage is the result"() {
         expect:
-        ListenerResults.await(value) == value
+        ListenerResults.await(value, ConversionService.SHARED) == value
 
         where:
         value << [null, "done"]
@@ -34,7 +37,7 @@ class ListenerResultsSpec extends Specification {
 
     void "a listener fails with what its stage failed with"() {
         when:
-        ListenerResults.await(CompletableFuture.failedFuture(failure))
+        ListenerResults.await(CompletableFuture.failedFuture(failure), ConversionService.SHARED)
 
         then:
         Throwable thrown = thrown(Throwable)
@@ -49,10 +52,27 @@ class ListenerResultsSpec extends Specification {
         Thread.currentThread().interrupt()
 
         when:
-        ListenerResults.await(new CompletableFuture<String>())
+        ListenerResults.await(new CompletableFuture<String>(), ConversionService.SHARED)
 
         then:
         thrown(ListenerResults.StoppedException)
+
+        cleanup:
+        Thread.interrupted()
+    }
+
+    void "a consumer that is stopped cancels the publisher it waits for"() {
+        given:
+        boolean cancelled = false
+        Flux<String> endless = Flux.<String> never().doOnCancel { cancelled = true }
+        Thread.currentThread().interrupt()
+
+        when:
+        ListenerResults.await(endless, ConversionService.SHARED)
+
+        then:
+        thrown(ListenerResults.StoppedException)
+        cancelled
 
         cleanup:
         Thread.interrupted()
@@ -78,6 +98,11 @@ class ListenerResultsSpec extends Specification {
         Numbers    || List     | [Number]
         Untyped    || null     | null
         ArrayOfAny || null     | null
+        Names      || String   | []
+    }
+
+    /** The type variable is not what the publisher emits. */
+    static interface Names<T> extends Publisher<String> {
     }
 
     static interface Text extends CompletionStage<String> {

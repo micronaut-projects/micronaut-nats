@@ -168,7 +168,8 @@ public class NatsConsumerAdvice implements ExecutableMethodProcessor<Subject>, A
 
             if (boundExecutable != null) {
                 try {
-                    Object returnedValue = ListenerResults.await(boundExecutable.invoke(bean));
+                    Object returnedValue =
+                        ListenerResults.await(boundExecutable.invoke(bean), beanContext.getConversionService());
                     if (!isVoid && StringUtils.isNotEmpty(msg.getReplyTo())) {
                         byte[] converted = null;
                         if (returnedValue != null) {

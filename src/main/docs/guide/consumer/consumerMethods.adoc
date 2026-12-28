@@ -10,6 +10,8 @@ If your application was created with the Micronaut CLI, then that has already be
 
 A method can return a `CompletionStage`, such as a `CompletableFuture`. It is waited for on the thread that delivers the messages, so the next message is delivered once the stage is complete, as with a method that blocks. What the stage completes with is the result of the method, and a stage that fails is handled as an exception that the method throws.
 
+A method can also return a reactive type, that is a `Publisher` or a type that converts to one, such as a `Mono`, a `Flux` or, with `micronaut-rxjava3`, an RxJava `Single`. It is subscribed to and waited for until it completes, and its first item is the result of the method. A publisher that never completes keeps the listener from the next message, until the consumer is stopped, which cancels the subscription.
+
 To go on with the next message without waiting, return `void`.
 
-NOTE: With `use-dispatcher-with-executor` the messages are handled on the threads of an executor, several at a time. A thread waits for the stage of its own message only.
+NOTE: With `use-dispatcher-with-executor` the messages are handled on the threads of an executor, several at a time. A thread waits for the result of its own message only.

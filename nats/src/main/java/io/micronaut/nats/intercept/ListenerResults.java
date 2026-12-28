@@ -16,9 +16,13 @@
 package io.micronaut.nats.intercept;
 
 import io.micronaut.core.annotation.Internal;
+import io.micronaut.core.async.publisher.Publishers;
+import io.micronaut.core.convert.ConversionService;
 import io.micronaut.core.type.Argument;
 import io.micronaut.core.type.ReturnType;
 import org.jspecify.annotations.Nullable;
+import org.reactivestreams.Publisher;
+import reactor.core.publisher.Flux;
 
 import java.lang.reflect.ParameterizedType;
 import java.lang.reflect.Type;
@@ -31,7 +35,8 @@ import java.util.concurrent.CompletionStage;
 import java.util.concurrent.ExecutionException;
 
 /**
- * The results of listener methods, which an asynchronous one returns as a {@link CompletionStage}.
+ * The results of listener methods, which an asynchronous one returns as a {@link CompletionStage} or as a
+ * {@link Publisher}, or a type that converts to one.
  *
  * @since 5.2.0
  */
@@ -43,19 +48,38 @@ public final class ListenerResults {
 
     /**
      * Waits for the result of an asynchronous listener on the current thread, the one that delivered the message, so
-     * that the next message is delivered, and this one acknowledged, only once the listener is done.
+     * that the next message is delivered, and this one acknowledged, only once the listener is done. A publisher is
+     * subscribed to and runs until it completes; the subscription is cancelled if the consumer is stopped.
      *
-     * @param returnedValue The value that the listener returned
-     * @return What its stage completed with, or the value itself if it is not a stage
+     * @param returnedValue     The value that the listener returned
+     * @param conversionService Converts reactive types to a publisher
+     * @return What its stage completed with, the first item of its publisher, or the value itself if it is neither
      * @throws Exception The failure of the listener, or a {@link StoppedException} if the consumer was stopped
      */
     @SuppressWarnings("java:S112") // the listener can fail with any exception
-    public static @Nullable Object await(@Nullable Object returnedValue) throws Exception {
-        if (!(returnedValue instanceof CompletionStage<?> stage)) {
+    public static @Nullable Object await(@Nullable Object returnedValue, ConversionService conversionService)
+            throws Exception {
+        if (returnedValue instanceof CompletionStage<?> stage) {
+            return get(stage.toCompletableFuture());
+        }
+        if (!Publishers.isConvertibleToPublisher(returnedValue)) {
             return returnedValue;
         }
+        CompletableFuture<Object> first = Flux.from(Publishers.convertToPublisher(conversionService, returnedValue))
+            .reduce((item, next) -> item)
+            .toFuture();
         try {
-            return stage.toCompletableFuture().get();
+            return get(first);
+        } catch (StoppedException e) {
+            first.cancel(true);
+            throw e;
+        }
+    }
+
+    @SuppressWarnings("java:S112")
+    private static @Nullable Object get(CompletableFuture<?> future) throws Exception {
+        try {
+            return future.get();
         } catch (InterruptedException e) {
             throw new StoppedException();
         } catch (ExecutionException e) {
@@ -69,35 +93,49 @@ public final class ListenerResults {
 
     /**
      * @param returnType The return type of a listener
-     * @return The type of its result, which for an asynchronous one is what the stage completes with, or {@code null}
-     * if the return type doesn't tell
+     * @return The type of its result, which for an asynchronous one is what the stage completes with or what the
+     * publisher emits, or {@code null} if the return type doesn't tell
      */
     @SuppressWarnings("java:S1452") // a listener can return any type
     public static @Nullable Argument<?> resultType(ReturnType<?> returnType) {
-        return returnType.isAsync() ? completesWith(returnType) : returnType.asArgument();
+        if (returnType.isCompletable()) {
+            return Argument.VOID_OBJECT;
+        }
+        if (returnType.isAsync()) {
+            return typeArgumentOf(CompletionStage.class, returnType);
+        }
+        Class<?> type = returnType.getType();
+        if (!Publishers.isConvertibleToPublisher(type)) {
+            return returnType.asArgument();
+        }
+        if (Publisher.class.isAssignableFrom(type) && !Publishers.getKnownReactiveTypes().contains(type)) {
+            return typeArgumentOf(Publisher.class, returnType);
+        }
+        return returnType.getFirstTypeVariable().orElse(null);
     }
 
     /**
-     * @param returnType The return type of an asynchronous method
-     * @return What its stage completes with, or {@code null} if the type doesn't tell. A subtype of
-     * {@link CompletionStage} can have type variables of its own, so what it says of the one of the stage is followed.
+     * @param root       {@link CompletionStage} or {@link Publisher}
+     * @param returnType The return type of a method, which is a subtype of the root
+     * @return The type argument that the return type has for the root, or {@code null} if the type doesn't tell. A
+     * subtype can have type variables of its own, so what it says of the one of the root is followed.
      */
-    private static @Nullable Argument<?> completesWith(ReturnType<?> returnType) {
+    private static @Nullable Argument<?> typeArgumentOf(Class<?> root, ReturnType<?> returnType) {
         Class<?> type = returnType.getType();
         Map<String, Argument<?>> variables = returnType.getTypeVariables();
-        while (type != CompletableFuture.class && type != CompletionStage.class) {
-            Type stage = stageSupertype(type);
-            if (stage instanceof Class<?> plain) {
+        while (type != root && type != CompletableFuture.class) {
+            Type parent = supertype(root, type);
+            if (parent instanceof Class<?> plain) {
                 // it has no type variables, and extends one that has
                 type = plain;
                 variables = Map.of();
                 continue;
             }
-            if (!(stage instanceof ParameterizedType supertype)) {
+            if (!(parent instanceof ParameterizedType parameterized)) {
                 return null;
             }
-            type = (Class<?>) supertype.getRawType();
-            Type[] arguments = supertype.getActualTypeArguments();
+            type = (Class<?>) parameterized.getRawType();
+            Type[] arguments = parameterized.getActualTypeArguments();
             Map<String, Argument<?>> declared = new HashMap<>();
             for (int i = 0; i < arguments.length; i++) {
                 Argument<?> argument = argument(arguments[i], type.getTypeParameters()[i].getName(), variables);
@@ -141,14 +179,14 @@ public final class ListenerResults {
         return null;
     }
 
-    private static @Nullable Type stageSupertype(Class<?> type) {
+    private static @Nullable Type supertype(Class<?> root, Class<?> type) {
         Class<?> superclass = type.getSuperclass();
-        if (superclass != null && CompletionStage.class.isAssignableFrom(superclass)) {
+        if (superclass != null && root.isAssignableFrom(superclass)) {
             return type.getGenericSuperclass();
         }
         for (Type implemented : type.getGenericInterfaces()) {
             Type raw = implemented instanceof ParameterizedType parameterized ? parameterized.getRawType() : implemented;
-            if (raw instanceof Class<?> known && CompletionStage.class.isAssignableFrom(known)) {
+            if (raw instanceof Class<?> known && root.isAssignableFrom(known)) {
                 return implemented;
             }
         }

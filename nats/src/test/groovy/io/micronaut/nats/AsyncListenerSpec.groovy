@@ -25,7 +25,12 @@ import io.micronaut.nats.exception.NatsListenerExceptionHandler
 import io.micronaut.nats.serdes.NatsMessageSerDes
 import io.nats.client.Connection
 import io.nats.client.Message
+import io.reactivex.rxjava3.core.Completable
+import io.reactivex.rxjava3.core.Single
 import jakarta.inject.Singleton
+import reactor.core.publisher.Flux
+import reactor.core.publisher.Mono
+import reactor.core.scheduler.Schedulers
 import spock.lang.AutoCleanup
 import spock.lang.Shared
 import spock.util.concurrent.PollingConditions
@@ -98,7 +103,23 @@ class AsyncListenerSpec extends AbstractNatsTest {
         connection.request("async-orders", bytes("abc"), Duration.ofSeconds(3)).data == bytes("orders: abc-1, abc-2")
     }
 
-    void "a listener whose future has no value does not reply"() {
+    void "the reply is the first item of the publisher of #subject, which runs to completion"() {
+        given:
+        Connection connection = context.getBean(Connection)
+        AsyncConsumer consumer = context.getBean(AsyncConsumer)
+
+        expect:
+        connection.request(subject, bytes("abc"), Duration.ofSeconds(3)).data == bytes(reply)
+        consumer.completed.contains(subject)
+
+        where:
+        subject        || reply
+        "async-mono"   || "ABC"
+        "async-flux"   || "abc-1"
+        "async-single" || "ABC"
+    }
+
+    void "a listener whose result has no value does not reply"() {
         given:
         Connection connection = context.getBean(Connection)
         AsyncConsumer consumer = context.getBean(AsyncConsumer)
@@ -108,7 +129,7 @@ class AsyncListenerSpec extends AbstractNatsTest {
         consumer.withoutReply.contains(subject)
 
         where:
-        subject << ["async-void", "async-void-subtype", "async-void-class"]
+        subject << ["async-void", "async-void-subtype", "async-void-class", "async-mono-void", "async-completable"]
     }
 
     void "a future that fails is handled as an exception of the listener"() {
@@ -185,6 +206,7 @@ class AsyncListenerSpec extends AbstractNatsTest {
 
         List<String> received = new CopyOnWriteArrayList<>()
         List<String> withoutReply = new CopyOnWriteArrayList<>()
+        List<String> completed = new CopyOnWriteArrayList<>()
         List<NatsListenerException> errors = new CopyOnWriteArrayList<>()
         CompletableFuture<Void> done = new CompletableFuture<>()
 
@@ -232,6 +254,35 @@ class AsyncListenerSpec extends AbstractNatsTest {
             NamedAck ack = new NamedAck()
             ack.complete(null)
             return ack
+        }
+
+        @Subject("async-mono")
+        Mono<String> mono(String data) {
+            return Mono.fromSupplier { data.toUpperCase() }
+                    .subscribeOn(Schedulers.boundedElastic())
+                    .doOnSuccess { completed.add("async-mono") }
+        }
+
+        @Subject("async-flux")
+        Flux<String> flux(String data) {
+            return Flux.just(data + "-1", data + "-2")
+                    .doOnComplete { completed.add("async-flux") }
+        }
+
+        @Subject("async-single")
+        Single<String> single(String data) {
+            return Single.fromSupplier { data.toUpperCase() }
+                    .doOnSuccess { completed.add("async-single") }
+        }
+
+        @Subject("async-mono-void")
+        Mono<Void> withoutReplyOfMono(String data) {
+            return Mono.fromRunnable { withoutReply.add(data) }
+        }
+
+        @Subject("async-completable")
+        Completable withoutReplyOfCompletable(String data) {
+            return Completable.fromRunnable { withoutReply.add(data) }
         }
 
         @Subject("async-failure")

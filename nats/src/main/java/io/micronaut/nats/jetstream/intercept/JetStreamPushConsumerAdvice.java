@@ -193,7 +193,7 @@ public class JetStreamPushConsumerAdvice
             try {
                 BoundExecutable boundExecutable = binder.bind(method, binderRegistry, msg);
                 if (boundExecutable != null) {
-                    ListenerResults.await(boundExecutable.invoke(bean));
+                    ListenerResults.await(boundExecutable.invoke(bean), beanContext.getConversionService());
                 }
             } catch (ListenerResults.StoppedException e) {
                 handleException(new JetStreamListenerException(e.getMessage(), e, bean, msg));
