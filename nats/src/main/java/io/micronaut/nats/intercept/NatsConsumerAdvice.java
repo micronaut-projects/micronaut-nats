@@ -140,6 +140,7 @@ public class NatsConsumerAdvice implements ExecutableMethodProcessor<Subject>, A
             beanContext.getBean(Connection.class, Qualifiers.byName(connectionName));
 
         DefaultExecutableBinder<Message> binder = new DefaultExecutableBinder<>();
+        ListenerResults results = new ListenerResults(beanContext.getConversionService());
 
         Dispatcher ds = connection.createDispatcher();
 
@@ -172,8 +173,7 @@ public class NatsConsumerAdvice implements ExecutableMethodProcessor<Subject>, A
 
             if (boundExecutable != null) {
                 try {
-                    Object returnedValue = ListenerResults.await(
-                        boundExecutable.invoke(bean), suspended, beanContext.getConversionService());
+                    Object returnedValue = results.await(boundExecutable.invoke(bean), suspended);
                     if (!isVoid && StringUtils.isNotEmpty(msg.getReplyTo())) {
                         byte[] converted = null;
                         if (returnedValue != null) {
@@ -214,7 +214,7 @@ public class NatsConsumerAdvice implements ExecutableMethodProcessor<Subject>, A
         }
 
         consumers.computeIfAbsent(clientId, k -> new CopyOnWriteArrayList<>())
-                 .add(new StaticConsumerState(clientId, subscriptions, ds, connection));
+                 .add(new StaticConsumerState(clientId, subscriptions, ds, connection, results));
     }
 
     @PreDestroy

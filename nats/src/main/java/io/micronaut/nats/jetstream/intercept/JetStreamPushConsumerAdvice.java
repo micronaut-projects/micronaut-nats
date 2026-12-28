@@ -187,6 +187,7 @@ public class JetStreamPushConsumerAdvice
             beanContext.getBean(Connection.class, Qualifiers.byName(connectionName));
 
         DefaultExecutableBinder<Message> binder = new DefaultExecutableBinder<>();
+        ListenerResults results = new ListenerResults(beanContext.getConversionService());
 
         Dispatcher ds = connection.createDispatcher();
 
@@ -197,7 +198,7 @@ public class JetStreamPushConsumerAdvice
                     ? binder : ListenerResults.continuationBinder(method, suspended);
                 BoundExecutable boundExecutable = messageBinder.bind(method, binderRegistry, msg);
                 if (boundExecutable != null) {
-                    ListenerResults.await(boundExecutable.invoke(bean), suspended, beanContext.getConversionService());
+                    results.await(boundExecutable.invoke(bean), suspended);
                 }
             } catch (ListenerResults.StoppedException e) {
                 handleException(new JetStreamListenerException(e.getMessage(), e, bean, msg));
@@ -234,7 +235,7 @@ public class JetStreamPushConsumerAdvice
         }
 
         consumers.computeIfAbsent(clientId, k -> new CopyOnWriteArrayList<>())
-                 .add(new StaticConsumerState(clientId, subscriptions, ds, connection));
+                 .add(new StaticConsumerState(clientId, subscriptions, ds, connection, results));
     }
 
     private boolean determineAckMode(ExecutableMethod<?, ?> method, Optional<AckPolicy> ackPolicy) {

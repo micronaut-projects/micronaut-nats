@@ -22,12 +22,14 @@ import io.micronaut.nats.annotation.NatsListener
 import io.micronaut.nats.annotation.Subject
 import io.micronaut.nats.exception.NatsListenerException
 import io.micronaut.nats.exception.NatsListenerExceptionHandler
+import io.micronaut.nats.intercept.NatsConsumerAdvice
 import io.micronaut.nats.serdes.NatsMessageSerDes
 import io.nats.client.Connection
 import io.nats.client.Message
 import io.reactivex.rxjava3.core.Completable
 import io.reactivex.rxjava3.core.Single
 import jakarta.inject.Singleton
+import reactor.adapter.JdkFlowAdapter
 import reactor.core.publisher.Flux
 import reactor.core.publisher.Mono
 import reactor.core.scheduler.Schedulers
@@ -40,6 +42,7 @@ import java.time.Duration
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.CompletionStage
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.Flow
 
 class AsyncListenerSpec extends AbstractNatsTest {
 
@@ -117,6 +120,36 @@ class AsyncListenerSpec extends AbstractNatsTest {
         "async-mono"   || "ABC"
         "async-flux"   || "abc-1"
         "async-single" || "ABC"
+        "async-flow"   || "ABC"
+    }
+
+    void "closing the consumers cancels the publisher of a listener that runs on an executor"() {
+        given:
+        ApplicationContext context = startContext("nats.default.use-dispatcher-with-executor": true)
+        Connection connection = context.getBean(Connection)
+        AsyncConsumer consumer = context.getBean(AsyncConsumer)
+        assert connection.options.useDispatcherWithExecutor()
+
+        when:
+        connection.publish("async-endless", bytes("abc"))
+
+        then:
+        conditions.eventually {
+            assert consumer.endless == ["subscribed"]
+        }
+
+        when:
+        context.getBean(NatsConsumerAdvice).close()
+
+        then:
+        conditions.eventually {
+            assert consumer.endless == ["subscribed", "cancelled"]
+            assert consumer.errors.size() == 1
+        }
+        connection.status == Connection.Status.CONNECTED
+
+        cleanup:
+        context.close()
     }
 
     void "a listener whose result has no value does not reply"() {
@@ -151,6 +184,13 @@ class AsyncListenerSpec extends AbstractNatsTest {
 
     /** The type variable is not what the future completes with. */
     static class TaggedFuture<T> extends CompletableFuture<String> {
+    }
+
+    /** The type variable is not what the publisher emits. */
+    static class TaggedPublisher<T> implements Flow.Publisher<String> {
+
+        @Delegate
+        Flow.Publisher<String> items
     }
 
     static class Order {
@@ -207,6 +247,7 @@ class AsyncListenerSpec extends AbstractNatsTest {
         List<String> received = new CopyOnWriteArrayList<>()
         List<String> withoutReply = new CopyOnWriteArrayList<>()
         List<String> completed = new CopyOnWriteArrayList<>()
+        List<String> endless = new CopyOnWriteArrayList<>()
         List<NatsListenerException> errors = new CopyOnWriteArrayList<>()
         CompletableFuture<Void> done = new CompletableFuture<>()
 
@@ -273,6 +314,19 @@ class AsyncListenerSpec extends AbstractNatsTest {
         Single<String> single(String data) {
             return Single.fromSupplier { data.toUpperCase() }
                     .doOnSuccess { completed.add("async-single") }
+        }
+
+        @Subject("async-flow")
+        TaggedPublisher<Void> flow(String data) {
+            return new TaggedPublisher<>(items: JdkFlowAdapter.publisherToFlowPublisher(
+                    Mono.just(data.toUpperCase()).doOnSuccess { completed.add("async-flow") }))
+        }
+
+        @Subject("async-endless")
+        Flux<String> endless(String data) {
+            return Flux.<String> never()
+                    .doOnSubscribe { endless.add("subscribed") }
+                    .doOnCancel { endless.add("cancelled") }
         }
 
         @Subject("async-mono-void")

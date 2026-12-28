@@ -32,22 +32,37 @@ import java.lang.reflect.Type;
 import java.lang.reflect.TypeVariable;
 import java.lang.reflect.WildcardType;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionStage;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutionException;
+import java.util.concurrent.Flow;
+import java.util.stream.Stream;
 
 /**
- * The results of listener methods, which an asynchronous one returns as a {@link CompletionStage} or as a
- * {@link Publisher}, or a type that converts to one. A {@code suspend} one that suspends passes it to its
- * continuation.
+ * The results of the listener methods of a consumer, which an asynchronous one returns as a {@link CompletionStage} or
+ * as a {@link Publisher}, or a type that converts to one. A {@code suspend} one that suspends passes it to its
+ * continuation. Closing it ends every wait for a result, also on threads that jnats does not interrupt.
  *
  * @since 5.2.0
  */
 @Internal
-public final class ListenerResults {
+public final class ListenerResults implements AutoCloseable {
 
-    private ListenerResults() {
+    private final ConversionService conversionService;
+
+    private final Set<CompletableFuture<?>> pending = ConcurrentHashMap.newKeySet();
+
+    private volatile boolean closed;
+
+    /**
+     * @param conversionService Converts reactive types to a publisher
+     */
+    public ListenerResults(ConversionService conversionService) {
+        this.conversionService = conversionService;
     }
 
     /**
@@ -55,14 +70,12 @@ public final class ListenerResults {
      * that the next message is delivered, and this one acknowledged, only once the listener is done. A publisher is
      * subscribed to and runs until it completes; the subscription is cancelled if the consumer is stopped.
      *
-     * @param returnedValue     The value that the listener returned
-     * @param conversionService Converts reactive types to a publisher
+     * @param returnedValue The value that the listener returned
      * @return What its stage completed with, the first item of its publisher, or the value itself if it is neither
      * @throws Exception The failure of the listener, or a {@link StoppedException} if the consumer was stopped
      */
     @SuppressWarnings("java:S112") // the listener can fail with any exception
-    public static @Nullable Object await(@Nullable Object returnedValue, ConversionService conversionService)
-            throws Exception {
+    public @Nullable Object await(@Nullable Object returnedValue) throws Exception {
         if (returnedValue instanceof CompletionStage<?> stage) {
             return get(stage.toCompletableFuture());
         }
@@ -81,6 +94,58 @@ public final class ListenerResults {
     }
 
     /**
+     * Like {@link #await(Object)}, for a listener that can be a {@code suspend} function. Stopping the consumer ends
+     * the wait for a suspended function, but does not cancel its coroutine.
+     *
+     * @param returnedValue The value that the listener returned
+     * @param suspended     Completed with the result of a {@code suspend} listener that suspends, {@code null} for any
+     *                      other listener
+     * @return The result of the listener
+     * @throws Exception The failure of the listener, or a {@link StoppedException} if the consumer was stopped
+     */
+    @SuppressWarnings("java:S112") // the listener can fail with any exception
+    public @Nullable Object await(@Nullable Object returnedValue, @Nullable CompletableFuture<Object> suspended)
+            throws Exception {
+        boolean isSuspended = suspended != null && KotlinUtils.isKotlinCoroutineSuspended(returnedValue);
+        return await(isSuspended ? get(suspended) : returnedValue);
+    }
+
+    /**
+     * Ends the waits for the listeners that are not done with a {@link StoppedException}.
+     */
+    @Override
+    public void close() {
+        closed = true;
+        pending.forEach(ListenerResults::stop);
+    }
+
+    @SuppressWarnings("java:S112")
+    private @Nullable Object get(CompletableFuture<?> future) throws Exception {
+        CompletableFuture<?> result = future.copy();
+        pending.add(result);
+        if (closed) {
+            stop(result);
+        }
+        try {
+            return result.get();
+        } catch (InterruptedException e) {
+            throw new StoppedException();
+        } catch (ExecutionException e) {
+            Throwable cause = e.getCause();
+            if (cause instanceof Error error) {
+                throw error;
+            }
+            throw cause instanceof Exception exception ? exception : e;
+        } finally {
+            pending.remove(result);
+        }
+    }
+
+    private static void stop(CompletableFuture<?> result) {
+        result.completeExceptionally(new StoppedException());
+    }
+
+    /**
      * @param method    A {@code suspend} listener
      * @param suspended Completed with the result of the listener, if it suspends
      * @param <S>       The type of the source that the other arguments are bound from
@@ -91,39 +156,6 @@ public final class ListenerResults {
         Argument<?>[] arguments = method.getArguments();
         return new DefaultExecutableBinder<>(
             Map.of(arguments[arguments.length - 1], new ListenerContinuation(suspended)));
-    }
-
-    /**
-     * Like {@link #await(Object, ConversionService)}, for a listener that can be a {@code suspend} function. Stopping
-     * the consumer ends the wait for a suspended function, but does not cancel its coroutine.
-     *
-     * @param returnedValue     The value that the listener returned
-     * @param suspended         Completed with the result of a {@code suspend} listener that suspends, {@code null} for
-     *                          any other listener
-     * @param conversionService Converts reactive types to a publisher
-     * @return The result of the listener
-     * @throws Exception The failure of the listener, or a {@link StoppedException} if the consumer was stopped
-     */
-    @SuppressWarnings("java:S112") // the listener can fail with any exception
-    public static @Nullable Object await(@Nullable Object returnedValue,
-            @Nullable CompletableFuture<Object> suspended, ConversionService conversionService) throws Exception {
-        boolean isSuspended = suspended != null && KotlinUtils.isKotlinCoroutineSuspended(returnedValue);
-        return await(isSuspended ? get(suspended) : returnedValue, conversionService);
-    }
-
-    @SuppressWarnings("java:S112")
-    private static @Nullable Object get(CompletableFuture<?> future) throws Exception {
-        try {
-            return future.get();
-        } catch (InterruptedException e) {
-            throw new StoppedException();
-        } catch (ExecutionException e) {
-            Throwable cause = e.getCause();
-            if (cause instanceof Error error) {
-                throw error;
-            }
-            throw cause instanceof Exception exception ? exception : e;
-        }
     }
 
     /**
@@ -163,14 +195,19 @@ public final class ListenerResults {
         if (!Publishers.isConvertibleToPublisher(type)) {
             return returnType.asArgument();
         }
-        if (Publisher.class.isAssignableFrom(type) && !Publishers.getKnownReactiveTypes().contains(type)) {
-            return typeArgumentOf(Publisher.class, returnType);
+        List<Class<?>> known = Publishers.getKnownReactiveTypes();
+        if (known.contains(type)) {
+            return returnType.getFirstTypeVariable().orElse(null);
         }
-        return returnType.getFirstTypeVariable().orElse(null);
+        return Stream.concat(Stream.of(Publisher.class, Flow.Publisher.class), known.stream())
+            .filter(root -> root.isAssignableFrom(type))
+            .findFirst()
+            .map(root -> typeArgumentOf(root, returnType))
+            .orElse(null);
     }
 
     /**
-     * @param root       {@link CompletionStage} or {@link Publisher}
+     * @param root       {@link CompletionStage} or a reactive type
      * @param returnType The return type of a method, which is a subtype of the root
      * @return The type argument that the return type has for the root, or {@code null} if the type doesn't tell. A
      * subtype can have type variables of its own, so what it says of the one of the root is followed.

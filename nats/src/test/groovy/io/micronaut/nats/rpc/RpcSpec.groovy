@@ -48,7 +48,7 @@ class RpcSpec extends AbstractNatsTest {
 
     void "a request without a reply fails after the timeout of #source"() {
         given:
-        ApplicationContext context = startContext("nats.default.request-timeout": "300ms", "rpc.short-timeout": "300ms")
+        ApplicationContext context = startContext(options + ["rpc.short-timeout": "300ms"])
         context.getBean(Connection).subscribe("rpc.silent")
         long start = System.nanoTime()
 
@@ -57,16 +57,17 @@ class RpcSpec extends AbstractNatsTest {
 
         then:
         NatsRequestTimeoutException e = thrown()
-        e.cause instanceof TimeoutException
+        cause.isInstance(e.cause)
         Duration.ofNanos(System.nanoTime() - start) < Duration.ofSeconds(3)
 
         cleanup:
         context.close()
 
         where:
-        source                     | request
-        "the connection"           | { it.getBean(SilentPublisher).call("hello") }
-        "the method, not the type" | { it.getBean(SlowPublisher).callWithShortTimeout("hello") }
+        source            | options                                                                                   | request                                                     || cause
+        "the connection"  | ["nats.default.request-timeout": "300ms", "nats.default.request-cleanup-interval": "60s"] | { it.getBean(SilentPublisher).call("hello") }               || TimeoutException
+        "the method only" | ["nats.default.request-timeout": "30s", "nats.default.request-cleanup-interval": "60s"]   | { it.getBean(SlowPublisher).callWithShortTimeout("hello") } || TimeoutException
+        "jnats"           | ["nats.default.request-cleanup-interval": "200ms"]                                        | { it.getBean(SilentPublisher).call("hello") }               || CancellationException
     }
 
     void "the timeout of the client type takes precedence over the one of the connection"() {

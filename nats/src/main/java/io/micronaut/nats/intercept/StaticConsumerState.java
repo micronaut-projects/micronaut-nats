@@ -39,6 +39,8 @@ public final class StaticConsumerState {
 
     private final Connection connection;
 
+    private final ListenerResults results;
+
     /**
      * default constructor.
      *
@@ -46,13 +48,15 @@ public final class StaticConsumerState {
      * @param subscriptions the subscriptions of the consumer
      * @param dispatcher    the dispatcher of the consumer
      * @param connection    the connection of the consumer
+     * @param results       the results of the listener that the consumer waits for
      */
     public StaticConsumerState(String clientId, Set<Subscription> subscriptions,
-        Dispatcher dispatcher, Connection connection) {
+        Dispatcher dispatcher, Connection connection, ListenerResults results) {
         this.clientId = clientId;
         this.subscriptions = subscriptions;
         this.dispatcher = dispatcher;
         this.connection = connection;
+        this.results = results;
     }
 
     public String getClientId() {
@@ -72,8 +76,12 @@ public final class StaticConsumerState {
     }
 
     public void close() {
-        if (connection.getStatus() != Connection.Status.CLOSED) {
-            connection.closeDispatcher(dispatcher);
+        try {
+            if (connection.getStatus() != Connection.Status.CLOSED) {
+                connection.closeDispatcher(dispatcher);
+            }
+        } finally {
+            results.close();
         }
     }
 }

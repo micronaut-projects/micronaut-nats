@@ -18,18 +18,22 @@ package io.micronaut.nats.intercept
 import io.micronaut.core.convert.ConversionService
 import io.micronaut.core.type.Argument
 import io.micronaut.core.type.ReturnType
+import io.reactivex.rxjava3.core.Single
 import org.reactivestreams.Publisher
 import reactor.core.publisher.Flux
 import spock.lang.Specification
 
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.CompletionStage
+import java.util.concurrent.Flow
 
 class ListenerResultsSpec extends Specification {
 
+    ListenerResults results = new ListenerResults(ConversionService.SHARED)
+
     void "a value that is no stage is the result"() {
         expect:
-        ListenerResults.await(value, ConversionService.SHARED) == value
+        results.await(value) == value
 
         where:
         value << [null, "done"]
@@ -37,7 +41,7 @@ class ListenerResultsSpec extends Specification {
 
     void "a listener fails with what its stage failed with"() {
         when:
-        ListenerResults.await(CompletableFuture.failedFuture(failure), ConversionService.SHARED)
+        results.await(CompletableFuture.failedFuture(failure))
 
         then:
         Throwable thrown = thrown(Throwable)
@@ -52,7 +56,7 @@ class ListenerResultsSpec extends Specification {
         Thread.currentThread().interrupt()
 
         when:
-        ListenerResults.await(new CompletableFuture<String>(), ConversionService.SHARED)
+        results.await(new CompletableFuture<String>())
 
         then:
         thrown(ListenerResults.StoppedException)
@@ -68,7 +72,7 @@ class ListenerResultsSpec extends Specification {
         Thread.currentThread().interrupt()
 
         when:
-        ListenerResults.await(endless, ConversionService.SHARED)
+        results.await(endless)
 
         then:
         thrown(ListenerResults.StoppedException)
@@ -99,10 +103,18 @@ class ListenerResultsSpec extends Specification {
         Untyped    || null     | null
         ArrayOfAny || null     | null
         Names      || String   | []
+        FlowNames  || String   | []
+        SingleName || String   | []
     }
 
     /** The type variable is not what the publisher emits. */
     static interface Names<T> extends Publisher<String> {
+    }
+
+    static interface FlowNames<T> extends Flow.Publisher<String> {
+    }
+
+    static abstract class SingleName<T> extends Single<String> {
     }
 
     static interface Text extends CompletionStage<String> {
