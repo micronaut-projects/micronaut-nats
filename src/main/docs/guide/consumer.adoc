@@ -21,4 +21,4 @@ NOTE: Set both properties. Any property under `micronaut.executors.consumer` rep
 
 The messages of a listener method are still handled one at a time and in order on virtual threads.
 
-WARNING: This changes when `use-dispatcher-with-executor` is enabled on the connection: each message is then a task of its own, so their order is not kept, and only the number of threads of the executor limits how many are handled at the same time. An executor with a thread per task has no such limit. To set one, use `type: fixed` with `n-threads`, which has to leave enough threads for the listener methods and the connections.
+WARNING: This changes when `use-dispatcher-with-executor` is enabled on the connection: each message is then a task of its own, so their order is not kept, and only the number of threads of the executor limits how many are handled at the same time. An executor with a thread per task has no such limit. To set one, use `type: fixed` with `n-threads`, and count one thread for each listener method, those of the connections, and at least one more to handle the messages. Without a free thread, no message is handled.
