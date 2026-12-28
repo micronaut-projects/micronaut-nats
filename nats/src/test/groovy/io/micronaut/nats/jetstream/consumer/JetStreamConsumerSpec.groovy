@@ -28,6 +28,7 @@ import io.micronaut.nats.jetstream.annotation.JetStreamListener
 import io.micronaut.nats.jetstream.bind.NatsAcknowledgement
 import io.micronaut.nats.jetstream.exception.JetStreamListenerException
 import io.micronaut.nats.jetstream.exception.JetStreamListenerExceptionHandler
+import io.micronaut.nats.jetstream.intercept.JetStreamConsumerAdvice
 import io.micronaut.runtime.graceful.GracefulShutdownManager
 import io.nats.client.Connection
 import io.nats.client.JetStream
@@ -38,6 +39,8 @@ import io.nats.client.api.ConsumerInfo
 import io.nats.client.api.StorageType
 import io.nats.client.api.StreamConfiguration
 import jakarta.inject.Singleton
+import reactor.core.publisher.Flux
+import reactor.core.publisher.Mono
 import spock.lang.Unroll
 import spock.util.concurrent.PollingConditions
 
@@ -115,6 +118,74 @@ class JetStreamConsumerSpec extends AbstractJetstreamTest {
         then: "the ordered consumer of the same stream receives in order"
         conditions.eventually { assert listener.audited == ["a", "b", "c"] }
         conditions.eventually { assert jsm.getConsumerInfo("widgets", "stage").numAckPending == 0 }
+
+        cleanup:
+        context.close()
+    }
+
+    void "a message is acknowledged once its publisher completes, and stays unacknowledged when the publisher fails"() {
+        given:
+        ApplicationContext context = startContext(
+                "consumer": "publisher",
+                (CONSUMERS + ".publisher.filter-subject"): "subject.publisher",
+                (CONSUMERS + ".publisher.ack-wait"): "60s")
+        PublisherListener listener = context.getBean(PublisherListener)
+        JetStream jetStream = context.getBean(JetStream)
+
+        when:
+        jetStream.publish("subject.publisher", "one".bytes)
+        conditions.eventually { assert listener.received == ["one"] }
+        sleep 500
+
+        then:
+        consumerInfo("publisher").numAckPending == 1
+
+        when:
+        listener.results[0].complete(null)
+
+        then:
+        conditions.eventually { assert consumerInfo("publisher").numAckPending == 0 }
+
+        when:
+        jetStream.publish("subject.publisher", "two".bytes)
+        conditions.eventually { assert listener.received == ["one", "two"] }
+        listener.results[1].completeExceptionally(new IllegalStateException("broken"))
+
+        then:
+        conditions.eventually { assert listener.failures*.message == ["broken"] }
+        consumerInfo("publisher").numAckPending == 1
+
+        cleanup:
+        context.close()
+    }
+
+    void "closing the consumers cancels a publisher which runs on an executor, and its message stays unacknowledged"() {
+        given:
+        ApplicationContext context = startContext(
+                "consumer": "endless",
+                "nats.default.use-dispatcher-with-executor": true,
+                (CONSUMERS + ".endless.filter-subject"): "subject.endless",
+                (CONSUMERS + ".endless.ack-wait"): "60s")
+        EndlessListener listener = context.getBean(EndlessListener)
+        Connection connection = context.getBean(Connection)
+        assert connection.options.useDispatcherWithExecutor()
+
+        when:
+        context.getBean(JetStream).publish("subject.endless", "one".bytes)
+
+        then:
+        conditions.eventually { assert listener.events == ["subscribed"] }
+
+        when:
+        context.getBean(JetStreamConsumerAdvice).close()
+
+        then:
+        conditions.eventually {
+            assert listener.events == ["subscribed", "cancelled"]
+            assert listener.failures.size() == 1
+        }
+        consumerInfo("endless").numAckPending == 1
+        connection.status == Connection.Status.CONNECTED
 
         cleanup:
         context.close()
@@ -369,6 +440,50 @@ class JetStreamConsumerSpec extends AbstractJetstreamTest {
         @Override
         int getOrder() {
             return Ordered.LOWEST_PRECEDENCE
+        }
+    }
+
+    @Requires(property = "spec.name", value = "JetStreamConsumerSpec")
+    @Requires(property = "consumer", value = "publisher")
+    @JetStreamListener
+    static class PublisherListener implements JetStreamListenerExceptionHandler {
+
+        final List<String> received = new CopyOnWriteArrayList<>()
+        final List<CompletableFuture<Void>> results = new CopyOnWriteArrayList<>()
+        final List<Throwable> failures = new CopyOnWriteArrayList<>()
+
+        @JetStreamConsumer("publisher")
+        Mono<Void> receive(byte[] data) {
+            CompletableFuture<Void> result = new CompletableFuture<>()
+            results << result
+            received << new String(data)
+            return Mono.fromFuture(result)
+        }
+
+        @Override
+        void handle(JetStreamListenerException exception) {
+            failures << exception.cause
+        }
+    }
+
+    @Requires(property = "spec.name", value = "JetStreamConsumerSpec")
+    @Requires(property = "consumer", value = "endless")
+    @JetStreamListener
+    static class EndlessListener implements JetStreamListenerExceptionHandler {
+
+        final List<String> events = new CopyOnWriteArrayList<>()
+        final List<Throwable> failures = new CopyOnWriteArrayList<>()
+
+        @JetStreamConsumer("endless")
+        Flux<String> receive(byte[] data) {
+            return Flux.<String> never()
+                    .doOnSubscribe { events << "subscribed" }
+                    .doOnCancel { events << "cancelled" }
+        }
+
+        @Override
+        void handle(JetStreamListenerException exception) {
+            failures << exception.cause
         }
     }
 

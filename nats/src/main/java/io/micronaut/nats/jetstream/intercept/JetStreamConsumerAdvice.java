@@ -31,6 +31,7 @@ import io.micronaut.messaging.Acknowledgement;
 import io.micronaut.messaging.exceptions.MessageListenerException;
 import io.micronaut.nats.annotation.NatsConnection;
 import io.micronaut.nats.bind.NatsBinderRegistry;
+import io.micronaut.nats.intercept.ListenerResults;
 import io.micronaut.nats.jetstream.ConsumerResolver;
 import io.micronaut.nats.jetstream.JetStreamConsumerRegistry;
 import io.micronaut.nats.jetstream.annotation.JetStreamConsumer;
@@ -67,7 +68,6 @@ import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionStage;
 import java.util.concurrent.CopyOnWriteArrayList;
-import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
 
 /**
@@ -272,23 +272,27 @@ public class JetStreamConsumerAdvice implements ExecutableMethodProcessor<JetStr
         ConsumerConfiguration configuration = consumer.configuration();
         boolean autoAck = !acknowledges && configuration != null && configuration.getAckPolicy() != AckPolicy.None;
 
+        ListenerResults results = new ListenerResults(beanContext.getConversionService());
         JetStreamConsumerState state =
-            new JetStreamConsumerState(connection, consumer, connection.createDispatcher(), blockingExecutor);
+            new JetStreamConsumerState(connection, consumer, connection.createDispatcher(), blockingExecutor, results);
         consumers.add(state);
         try {
             state.start(consumeOptions(batchSize, configuration),
-                message -> handle(method, bean, message, autoAck));
+                message -> handle(method, bean, message, autoAck, results));
         } catch (IOException | JetStreamApiException e) {
             throw new MessageListenerException(
                 "Could not consume the " + consumer.describe() + " with " + listener + ": " + e.getMessage(), e);
         }
     }
 
-    private <B> void handle(ExecutableMethod<B, ?> method, B bean, Message message, boolean autoAck) {
+    private <B> void handle(ExecutableMethod<B, ?> method, B bean, Message message, boolean autoAck,
+                            ListenerResults results) {
         try {
-            BoundExecutable<B, ?> executable =
-                new DefaultExecutableBinder<Message>().bind(method, binderRegistry, message);
-            await(executable.invoke(bean));
+            CompletableFuture<Object> suspended = method.isSuspend() ? new CompletableFuture<>() : null;
+            DefaultExecutableBinder<Message> binder = suspended == null
+                ? new DefaultExecutableBinder<>() : ListenerResults.continuationBinder(method, suspended);
+            BoundExecutable<B, ?> executable = binder.bind(method, binderRegistry, message);
+            results.await(executable.invoke(bean), suspended);
         } catch (Throwable e) {
             handleException(new JetStreamListenerException(
                 "An error occurred processing the message", e, bean, message));
@@ -378,18 +382,5 @@ public class JetStreamConsumerAdvice implements ExecutableMethodProcessor<JetStr
 
     private static boolean isPositive(@Nullable Duration duration) {
         return duration != null && duration.isPositive();
-    }
-
-    private static void await(@Nullable Object result) throws Throwable {
-        if (result instanceof CompletionStage<?> stage) {
-            try {
-                stage.toCompletableFuture().get();
-            } catch (InterruptedException e) {
-                Thread.currentThread().interrupt();
-                throw e;
-            } catch (ExecutionException e) {
-                throw e.getCause();
-            }
-        }
     }
 }

@@ -15,6 +15,7 @@
  */
 package io.micronaut.nats.jetstream.intercept;
 
+import io.micronaut.nats.intercept.ListenerResults;
 import io.micronaut.nats.jetstream.ConsumerResolver;
 import io.nats.client.Connection;
 import io.nats.client.ConsumeOptions;
@@ -51,6 +52,7 @@ final class JetStreamConsumerState {
     private final ConsumerResolver.ResolvedConsumer consumer;
     private final Dispatcher dispatcher;
     private final Executor blockingExecutor;
+    private final ListenerResults results;
     private final AtomicInteger active = new AtomicInteger();
     private final AtomicBoolean draining = new AtomicBoolean();
     private final AtomicBoolean flushing = new AtomicBoolean();
@@ -63,11 +65,13 @@ final class JetStreamConsumerState {
     JetStreamConsumerState(Connection connection,
                            ConsumerResolver.ResolvedConsumer consumer,
                            Dispatcher dispatcher,
-                           Executor blockingExecutor) {
+                           Executor blockingExecutor,
+                           ListenerResults results) {
         this.connection = connection;
         this.consumer = consumer;
         this.dispatcher = dispatcher;
         this.blockingExecutor = blockingExecutor;
+        this.results = results;
     }
 
     void start(ConsumeOptions options, MessageHandler handler) throws IOException, JetStreamApiException {
@@ -107,6 +111,15 @@ final class JetStreamConsumerState {
 
     void close() {
         closed = true;
+        try {
+            closeMessageConsumer();
+            closeDispatcher();
+        } finally {
+            results.close();
+        }
+    }
+
+    private void closeMessageConsumer() {
         MessageConsumer started = messageConsumer;
         try {
             if (started != null) {
@@ -115,6 +128,9 @@ final class JetStreamConsumerState {
         } catch (Exception e) {
             LOG.warn("Failed to close the {}", consumer.describe(), e);
         }
+    }
+
+    private void closeDispatcher() {
         try {
             if (connection.getStatus() != Connection.Status.CLOSED && dispatcher.isActive()) {
                 connection.closeDispatcher(dispatcher);

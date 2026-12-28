@@ -21,13 +21,15 @@ snippet::io.micronaut.nats.docs.jetstream.OrderListener[tags="imports,clazz", in
 
 === Acknowledgement
 
-Without an api:nats.jetstream.bind.NatsAcknowledgement[] argument, the message is acknowledged when the method returns. A method can return a `CompletionStage`, the message is then acknowledged when the stage completes. The next message is only passed to the method once the stage completed. Other return values are ignored, a reactive type is not subscribed to.
+Without an api:nats.jetstream.bind.NatsAcknowledgement[] argument, the message is acknowledged when the method returns. A method can also return a `CompletionStage` or a reactive type, such as a `Mono`, or be a Kotlin `suspend` function. It is waited for, the message is acknowledged once the stage or the publisher completed or the function returned its result, and only then is the next message passed to the method. A reactive type is subscribed to, and a publisher that never completes keeps the method from the next message. Other return values are ignored.
 
-If the method, the stage or the binding of an argument fails, the api:nats.jetstream.exception.JetStreamListenerExceptionHandler[] is called, the listener bean itself if it implements that interface, and the message stays unacknowledged. The server redelivers it according to `backoff` or `ack-wait`. The handler can still `term` or `nak` the message, note that a plain `nak` ignores `backoff` and redelivers immediately.
+Closing the consumers ends the wait. The message then stays unacknowledged, and the exception handler is called.
+
+If the method, its stage or publisher, or the binding of an argument fails, the api:nats.jetstream.exception.JetStreamListenerExceptionHandler[] is called, the listener bean itself if it implements that interface, and the message stays unacknowledged. The server redelivers it according to `backoff` or `ack-wait`. The handler can still `term` or `nak` the message, note that a plain `nak` ignores `backoff` and redelivers immediately.
 
 With a `NatsAcknowledgement` argument, the method is responsible for acknowledging. No acknowledgement is sent for a consumer with the ack policy `none`.
 
-With `use-dispatcher-with-executor` neither the order nor the waiting for a stage applies: the method handles several messages at a time, also those of an ordered consumer. Where messages are acknowledged automatically, each one is acknowledged after its own method or stage completed successfully. A running method is not interrupted when the grace period of a graceful shutdown is exceeded.
+With `use-dispatcher-with-executor` the order is not kept and the next message does not wait: the method handles several messages at a time, also those of an ordered consumer. Where messages are acknowledged automatically, each one is acknowledged after its own method completed successfully. A running method is not interrupted when the grace period of a graceful shutdown is exceeded. Closing the consumers ends the waits for stages, publishers and suspended functions.
 
 === Startup failures
 
@@ -90,13 +92,4 @@ The buffered messages of an ordered consumer which are not processed are lost. A
 
 === Threads
 
-Each listener method holds one thread of the `consumer` executor, which is a fixed pool by default. An application with many listeners can exhaust it, in which case the pool has to be configured with more threads:
-
-[configuration]
-----
-micronaut:
-  executors:
-    consumer:
-      type: fixed
-      n-threads: 25
-----
+Each listener method holds one thread of the `consumer` executor, see <<consumerThreads, Threads>>.
