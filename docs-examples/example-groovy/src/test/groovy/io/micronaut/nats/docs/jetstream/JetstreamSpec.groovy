@@ -48,7 +48,7 @@ class JetstreamSpec extends Specification implements TestPropertyProvider{
 
         then:
         await().atMost(10, SECONDS).until {
-            productListener.messageLengths.size() == 2
+            productListener.messageLengths.size() == 2 &&
             jsm.getStreamInfo("myevents").getStreamState().getMsgCount() == 2 && orderListener.orders.size() == 2
         }
     }
