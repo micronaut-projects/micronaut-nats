@@ -184,6 +184,7 @@ public class ObjectStoreListenerAdvice
             }
 
             @Override
+            @SuppressWarnings("java:S1186")
             public void endOfData() {
             }
         };

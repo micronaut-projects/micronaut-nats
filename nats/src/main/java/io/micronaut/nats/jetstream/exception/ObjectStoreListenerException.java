@@ -29,9 +29,9 @@ import io.nats.client.api.ObjectInfo;
 @Experimental
 public class ObjectStoreListenerException extends MessageListenerException {
 
-    private final Object listener;
+    private final transient Object listener;
 
-    private final ObjectInfo objectInfo;
+    private final transient ObjectInfo objectInfo;
 
     /**
      * Creates a new exception.

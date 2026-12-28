@@ -203,6 +203,7 @@ public class KeyValueListenerAdvice
             }
 
             @Override
+            @SuppressWarnings("java:S1186")
             public void endOfData() {
             }
         };

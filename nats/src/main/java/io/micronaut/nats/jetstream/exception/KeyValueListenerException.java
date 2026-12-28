@@ -27,9 +27,9 @@ import io.nats.client.api.KeyValueEntry;
  */
 public class KeyValueListenerException extends MessageListenerException {
 
-    private final Object listener;
+    private final transient Object listener;
 
-    private final KeyValueEntry entry;
+    private final transient KeyValueEntry entry;
 
     /**
      * Creates a new exception.

@@ -34,6 +34,7 @@ import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.Executor;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.stream.Collectors;
 
 /**
@@ -51,11 +52,11 @@ final class BucketWatches<S extends NatsWatchSubscription<?>> {
 
     private final List<Watch<S>> watches = new CopyOnWriteArrayList<>();
 
-    private volatile WatchDeliveries deliveries;
+    private final AtomicReference<WatchDeliveries> deliveries;
 
     BucketWatches(BeanContext beanContext) {
         this.beanContext = beanContext;
-        this.deliveries = new WatchDeliveries(beanContext.getConversionService());
+        this.deliveries = new AtomicReference<>(new WatchDeliveries(beanContext.getConversionService()));
     }
 
     void start(BucketListenerMethod<?> method, WatchCall<S> call) {
@@ -78,7 +79,7 @@ final class BucketWatches<S extends NatsWatchSubscription<?>> {
     }
 
     WatchDeliveries deliveries() {
-        return deliveries;
+        return deliveries.get();
     }
 
     /**
@@ -86,7 +87,7 @@ final class BucketWatches<S extends NatsWatchSubscription<?>> {
      * not counted, as they cannot be seen.
      */
     long activeTasks() {
-        return deliveries.running();
+        return deliveries.get().running();
     }
 
     Set<String> buckets(String connectionName) {
@@ -118,7 +119,7 @@ final class BucketWatches<S extends NatsWatchSubscription<?>> {
      * @return Completes once the watches are closed
      */
     CompletableFuture<Void> drain(Duration limit, Executor executor) {
-        WatchDeliveries draining = deliveries;
+        WatchDeliveries draining = deliveries.get();
         List<Watch<S>> started = List.copyOf(watches);
         draining.stop();
         if (!limit.isPositive()) {
@@ -137,10 +138,10 @@ final class BucketWatches<S extends NatsWatchSubscription<?>> {
     }
 
     void close() {
-        WatchDeliveries closing = deliveries;
+        WatchDeliveries closing = deliveries.get();
         closing.stop();
         close(List.copyOf(watches), closing);
-        deliveries = new WatchDeliveries(beanContext.getConversionService());
+        deliveries.set(new WatchDeliveries(beanContext.getConversionService()));
     }
 
     private void close(List<Watch<S>> closing, WatchDeliveries delivering) {
