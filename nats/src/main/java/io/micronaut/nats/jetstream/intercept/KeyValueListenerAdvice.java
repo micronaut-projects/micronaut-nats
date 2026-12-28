@@ -22,6 +22,7 @@ import io.micronaut.core.annotation.Internal;
 import io.micronaut.inject.BeanDefinition;
 import io.micronaut.inject.ExecutableMethod;
 import io.micronaut.nats.annotation.NatsConnection;
+import io.micronaut.nats.intercept.ListenerResults;
 import io.micronaut.nats.jetstream.KeyValueFactory;
 import io.micronaut.nats.jetstream.KeyValueListenerRegistry;
 import io.micronaut.nats.jetstream.annotation.KeyValueListener;
@@ -139,19 +140,19 @@ public class KeyValueListenerAdvice
 
     private KeyValueEntryBinder binder(BucketListenerMethod<?> listener) {
         try {
-            return KeyValueEntryBinder.of(listener.method().getArguments(), serDesRegistry);
+            return KeyValueEntryBinder.of(listener.arguments(), serDesRegistry);
         } catch (IllegalArgumentException e) {
             throw listener.invalid(e.getMessage());
         }
     }
 
     private <B> KeyValueWatcher watcher(BucketListenerMethod<B> listener, B bean, KeyValueEntryBinder binder) {
-        StageWaits waits = watches.stageWaits();
+        ListenerResults results = watches.results();
         return new KeyValueWatcher() {
             @Override
             public void watch(KeyValueEntry entry) {
                 if (binder.accepts(entry)) {
-                    deliver(listener, bean, binder, waits, entry);
+                    deliver(listener, bean, binder, results, entry);
                 }
             }
 
@@ -162,9 +163,9 @@ public class KeyValueListenerAdvice
     }
 
     private <B> void deliver(BucketListenerMethod<B> listener, B bean, KeyValueEntryBinder binder,
-        StageWaits waits, KeyValueEntry entry) {
+        ListenerResults results, KeyValueEntry entry) {
         try {
-            listener.invoke(bean, waits, binder.bind(entry));
+            listener.invoke(bean, results, binder.bind(entry));
         } catch (Throwable e) {
             handleException(new KeyValueListenerException("An error occurred processing the key '" + entry.getKey()
                 + "' of the bucket '" + listener.bucket() + "' with " + listener.name(), e, bean, entry));

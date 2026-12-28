@@ -15,15 +15,17 @@
  */
 package io.micronaut.nats.jetstream.intercept;
 
-import io.micronaut.core.async.publisher.Publishers;
+import io.micronaut.core.type.Argument;
 import io.micronaut.inject.BeanDefinition;
 import io.micronaut.inject.ExecutableMethod;
 import io.micronaut.messaging.exceptions.MessageListenerException;
 import io.micronaut.nats.annotation.NatsConnection;
+import io.micronaut.nats.intercept.ListenerResults;
 import org.jspecify.annotations.Nullable;
 
 import java.lang.annotation.Annotation;
-import java.util.concurrent.CompletionStage;
+import java.util.Arrays;
+import java.util.concurrent.CompletableFuture;
 
 /**
  * A listener method that watches a bucket.
@@ -47,12 +49,6 @@ record BucketListenerMethod<B>(ExecutableMethod<B, ?> method, String name, Strin
         if (listener.bucket().isEmpty()) {
             throw listener.invalid("the bucket is missing");
         }
-        if (method.isSuspend()) {
-            throw listener.invalid("suspend functions are not supported, return a CompletionStage instead");
-        }
-        if (Publishers.isConvertibleToPublisher(method.getReturnType().getType())) {
-            throw listener.invalid("reactive return types are not supported, return a CompletionStage instead");
-        }
         return listener;
     }
 
@@ -60,9 +56,22 @@ record BucketListenerMethod<B>(ExecutableMethod<B, ?> method, String name, Strin
         return new MessageListenerException("Invalid listener " + name + ": " + problem);
     }
 
-    void invoke(B bean, StageWaits waits, @Nullable Object... arguments) throws Throwable {
-        if (method.invoke(bean, arguments) instanceof CompletionStage<?> stage) {
-            waits.await(stage);
+    /**
+     * @return The parameters of the method, without the continuation of a {@code suspend} function
+     */
+    Argument<?>[] arguments() {
+        Argument<?>[] arguments = method.getArguments();
+        return method.isSuspend() ? Arrays.copyOf(arguments, arguments.length - 1) : arguments;
+    }
+
+    void invoke(B bean, ListenerResults results, @Nullable Object... arguments) throws Throwable {
+        if (method.isSuspend()) {
+            CompletableFuture<Object> suspended = new CompletableFuture<>();
+            @Nullable Object[] continued = Arrays.copyOf(arguments, arguments.length + 1);
+            continued[arguments.length] = ListenerResults.continuation(suspended);
+            results.await(method.invoke(bean, continued), suspended);
+        } else {
+            results.await(method.invoke(bean, arguments));
         }
     }
 

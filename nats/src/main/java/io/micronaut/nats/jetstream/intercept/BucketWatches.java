@@ -19,6 +19,7 @@ import io.micronaut.context.BeanContext;
 import io.micronaut.inject.qualifiers.Qualifiers;
 import io.micronaut.messaging.exceptions.MessageListenerException;
 import io.micronaut.nats.connect.NatsConnectionFactoryConfig;
+import io.micronaut.nats.intercept.ListenerResults;
 import io.nats.client.Connection;
 import io.nats.client.JetStreamApiException;
 import io.nats.client.impl.NatsWatchSubscription;
@@ -46,10 +47,11 @@ final class BucketWatches<S extends NatsWatchSubscription<?>> {
 
     private final List<Watch<S>> watches = new CopyOnWriteArrayList<>();
 
-    private volatile StageWaits stageWaits = new StageWaits();
+    private volatile ListenerResults results;
 
     BucketWatches(BeanContext beanContext) {
         this.beanContext = beanContext;
+        this.results = new ListenerResults(beanContext.getConversionService());
     }
 
     void start(BucketListenerMethod<?> method, WatchCall<S> call) {
@@ -71,8 +73,8 @@ final class BucketWatches<S extends NatsWatchSubscription<?>> {
         }
     }
 
-    StageWaits stageWaits() {
-        return stageWaits;
+    ListenerResults results() {
+        return results;
     }
 
     Set<String> buckets(String connectionName) {
@@ -106,8 +108,8 @@ final class BucketWatches<S extends NatsWatchSubscription<?>> {
             }
         }
         watches.clear();
-        stageWaits.release();
-        stageWaits = new StageWaits();
+        results.close();
+        results = new ListenerResults(beanContext.getConversionService());
     }
 
     private static MessageListenerException startFailure(BucketListenerMethod<?> method, Exception cause) {

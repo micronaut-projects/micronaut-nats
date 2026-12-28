@@ -30,7 +30,9 @@ import static java.lang.annotation.RetentionPolicy.RUNTIME;
 
 /**
  * Method level annotation to watch the objects of an object store. The method is called with the
- * {@link io.nats.client.api.ObjectInfo} of every object the watch delivers, one at a time.
+ * {@link io.nats.client.api.ObjectInfo} of every object the watch delivers, one at a time. A returned
+ * {@code CompletionStage} or reactive type, and the result of a Kotlin {@code suspend} function, are waited for before
+ * the next object.
  *
  * @author Joachim Grimm
  * @since 5.2.0

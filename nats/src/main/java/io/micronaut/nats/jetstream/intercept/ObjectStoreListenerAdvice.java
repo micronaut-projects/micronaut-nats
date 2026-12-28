@@ -23,6 +23,7 @@ import io.micronaut.core.type.Argument;
 import io.micronaut.inject.BeanDefinition;
 import io.micronaut.inject.ExecutableMethod;
 import io.micronaut.nats.annotation.NatsConnection;
+import io.micronaut.nats.intercept.ListenerResults;
 import io.micronaut.nats.jetstream.ObjectStoreFactory;
 import io.micronaut.nats.jetstream.ObjectStoreListenerRegistry;
 import io.micronaut.nats.jetstream.annotation.ObjectStoreListener;
@@ -118,7 +119,7 @@ public class ObjectStoreListenerAdvice
             && chosen.contains(ObjectStoreWatchOption.INCLUDE_HISTORY)) {
             throw listener.invalid("UPDATES_ONLY and INCLUDE_HISTORY cannot be combined");
         }
-        Argument<?>[] arguments = method.getArguments();
+        Argument<?>[] arguments = listener.arguments();
         if (arguments.length != 1 || arguments[0].getType() != ObjectInfo.class) {
             throw listener.invalid("it must have exactly one parameter of type ObjectInfo");
         }
@@ -129,11 +130,11 @@ public class ObjectStoreListenerAdvice
     }
 
     private <B> ObjectStoreWatcher watcher(BucketListenerMethod<B> listener, B bean) {
-        StageWaits waits = watches.stageWaits();
+        ListenerResults results = watches.results();
         return new ObjectStoreWatcher() {
             @Override
             public void watch(ObjectInfo objectInfo) {
-                deliver(listener, bean, waits, objectInfo);
+                deliver(listener, bean, results, objectInfo);
             }
 
             @Override
@@ -142,10 +143,10 @@ public class ObjectStoreListenerAdvice
         };
     }
 
-    private <B> void deliver(BucketListenerMethod<B> listener, B bean, StageWaits waits,
+    private <B> void deliver(BucketListenerMethod<B> listener, B bean, ListenerResults results,
         ObjectInfo objectInfo) {
         try {
-            listener.invoke(bean, waits, objectInfo);
+            listener.invoke(bean, results, objectInfo);
         } catch (Throwable e) {
             handleException(new ObjectStoreListenerException("An error occurred processing the object '"
                 + objectInfo.getObjectName() + "' of the bucket '" + listener.bucket() + "' with " + listener.name(),

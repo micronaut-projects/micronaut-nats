@@ -173,7 +173,16 @@ public final class ListenerResults implements AutoCloseable {
             CompletableFuture<Object> suspended) {
         Argument<?>[] arguments = method.getArguments();
         return new DefaultExecutableBinder<>(
-            Map.of(arguments[arguments.length - 1], new ListenerContinuation(suspended)));
+            Map.of(arguments[arguments.length - 1], continuation(suspended)));
+    }
+
+    /**
+     * @param suspended Completed with the result of a {@code suspend} listener, if it suspends
+     * @return The continuation to call the listener with, as its last argument
+     * @since 5.2.0
+     */
+    public static Object continuation(CompletableFuture<Object> suspended) {
+        return new ListenerContinuation(suspended);
     }
 
     /**
