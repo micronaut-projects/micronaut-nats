@@ -192,13 +192,4 @@ By default the endpoints are closed at once when the application shuts down, and
 
 == Threads
 
-Each endpoint holds one thread of the `consumer` executor, and each service holds one more for discovery, besides the threads of the listener methods. The executor is a fixed pool by default. Where it has too few threads, some endpoints receive no requests, so it has to be configured with more:
-
-[configuration]
-----
-micronaut:
-  executors:
-    consumer:
-      type: fixed
-      n-threads: 25
-----
+Each endpoint holds one thread of the `consumer` executor, and each service holds one more for discovery, besides the threads of the listener methods, see <<consumerThreads, Threads>>. An endpoint which does not get a thread receives no requests.

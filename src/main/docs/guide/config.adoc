@@ -154,7 +154,7 @@ micronaut:
       n-threads: 25
 ----
 
-Each listener method occupies one thread for as long as it is subscribed. Each connection occupies two to read and write, and another one once it sends a request, which includes the use of JetStream. A listener method which does not get a thread receives no messages. With `use-dispatcher-with-executor` the messages are handled on further threads of the same executor, so at least one has to be left for them.
+Each listener method occupies one thread for as long as it is subscribed, as does each endpoint of a <<service, NATS service>>, and each service occupies one more for discovery. Each connection occupies two to read and write, and another one once it sends a request, which includes the use of JetStream. A listener method which does not get a thread receives no messages. With `use-dispatcher-with-executor` the messages are handled on further threads of the same executor, so at least one has to be left for them.
 
 == Development mode
 
