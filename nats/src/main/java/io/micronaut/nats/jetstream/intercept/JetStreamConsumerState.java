@@ -28,6 +28,12 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.io.IOException;
+import java.time.Duration;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.Executor;
+import java.util.concurrent.RejectedExecutionException;
+import java.util.concurrent.TimeoutException;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 
 /**
@@ -43,16 +49,24 @@ final class JetStreamConsumerState {
     private final Connection connection;
     private final ConsumerResolver.ResolvedConsumer consumer;
     private final Dispatcher dispatcher;
+    private final Executor blockingExecutor;
     private final AtomicInteger active = new AtomicInteger();
+    private final AtomicBoolean draining = new AtomicBoolean();
+    private final AtomicBoolean flushing = new AtomicBoolean();
+    private final CompletableFuture<Void> drained = new CompletableFuture<>();
     private volatile @Nullable MessageConsumer messageConsumer;
+    private volatile @Nullable Duration drainLimit;
+    private volatile boolean queueDrained;
     private volatile boolean closed;
 
     JetStreamConsumerState(Connection connection,
                            ConsumerResolver.ResolvedConsumer consumer,
-                           Dispatcher dispatcher) {
+                           Dispatcher dispatcher,
+                           Executor blockingExecutor) {
         this.connection = connection;
         this.consumer = consumer;
         this.dispatcher = dispatcher;
+        this.blockingExecutor = blockingExecutor;
     }
 
     void start(ConsumeOptions options, MessageHandler handler) throws IOException, JetStreamApiException {
@@ -66,6 +80,22 @@ final class JetStreamConsumerState {
             && consumer.name().equals(other.name());
     }
 
+    CompletableFuture<Void> drain(Duration limit) {
+        if (draining.compareAndSet(false, true)) {
+            if (connection.getStatus() == Connection.Status.CONNECTED && limit.isPositive() && dispatcher.isActive()) {
+                drainLimit = limit;
+                submit(blockingExecutor, () -> drainQueue(limit), this::completeDrain);
+            } else {
+                completeDrain();
+            }
+        }
+        return drained;
+    }
+
+    long activeTasks() {
+        return Math.max(0, dispatcher.getPendingMessageCount()) + active.get();
+    }
+
     void close() {
         closed = true;
         MessageConsumer started = messageConsumer;
@@ -77,7 +107,7 @@ final class JetStreamConsumerState {
             LOG.warn("Failed to close the {}", consumer.describe(), e);
         }
         try {
-            if (connection.getStatus() != Connection.Status.CLOSED) {
+            if (connection.getStatus() != Connection.Status.CLOSED && dispatcher.isActive()) {
                 connection.closeDispatcher(dispatcher);
             }
         } catch (RuntimeException e) {
@@ -92,7 +122,74 @@ final class JetStreamConsumerState {
                 handler.onMessage(message);
             }
         } finally {
-            active.decrementAndGet();
+            if (active.decrementAndGet() == 0) {
+                completeWhenIdle();
+            }
+        }
+    }
+
+    private void drainQueue(Duration limit) {
+        try {
+            MessageConsumer started = messageConsumer;
+            if (started != null) {
+                started.stop();
+            }
+            dispatcher.drain(limit).whenComplete((result, error) -> onQueueDrained(error));
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            failDrain(e);
+        } catch (RuntimeException e) {
+            failDrain(e);
+        }
+    }
+
+    private void onQueueDrained(@Nullable Throwable error) {
+        if (error != null) {
+            LOG.warn("Failed to drain the {}", consumer.describe(), error);
+        }
+        Runnable afterQueuedHandlers = () -> {
+            queueDrained = true;
+            completeWhenIdle();
+        };
+        submit(connection.getOptions().getExecutor(), afterQueuedHandlers, afterQueuedHandlers);
+    }
+
+    private void completeWhenIdle() {
+        if (queueDrained && active.get() == 0 && flushing.compareAndSet(false, true)) {
+            submit(blockingExecutor, this::flushAcknowledgements, this::completeDrain);
+        }
+    }
+
+    private void flushAcknowledgements() {
+        try {
+            Duration limit = drainLimit;
+            if (limit != null && connection.getStatus() == Connection.Status.CONNECTED) {
+                connection.flush(limit);
+            }
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            LOG.warn("Interrupted while flushing the acknowledgements of the {}", consumer.describe(), e);
+        } catch (TimeoutException | RuntimeException e) {
+            LOG.warn("Failed to flush the acknowledgements of the {}", consumer.describe(), e);
+        }
+        completeDrain();
+    }
+
+    private void failDrain(Exception e) {
+        LOG.warn("Failed to drain the {}", consumer.describe(), e);
+        completeDrain();
+    }
+
+    private void completeDrain() {
+        drained.complete(null);
+    }
+
+    private static void submit(Executor executor, Runnable task, Runnable whenRejected) {
+        try {
+            executor.execute(task);
+        } catch (RejectedExecutionException e) {
+            LOG.debug("The executor no longer accepts tasks", e);
+            whenRejected.run();
         }
     }
 }

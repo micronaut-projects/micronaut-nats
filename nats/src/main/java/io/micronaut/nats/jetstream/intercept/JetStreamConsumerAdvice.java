@@ -17,6 +17,7 @@ package io.micronaut.nats.jetstream.intercept;
 
 import io.micronaut.context.BeanContext;
 import io.micronaut.context.annotation.Bean;
+import io.micronaut.context.annotation.Property;
 import io.micronaut.context.event.ApplicationEventListener;
 import io.micronaut.context.event.ShutdownEvent;
 import io.micronaut.context.processor.ExecutableMethodProcessor;
@@ -34,6 +35,9 @@ import io.micronaut.nats.jetstream.annotation.JetStreamConsumer;
 import io.micronaut.nats.jetstream.annotation.JetStreamListener;
 import io.micronaut.nats.jetstream.exception.JetStreamListenerException;
 import io.micronaut.nats.jetstream.exception.JetStreamListenerExceptionHandler;
+import io.micronaut.runtime.graceful.GracefulShutdownCapable;
+import io.micronaut.runtime.graceful.GracefulShutdownConfiguration;
+import io.micronaut.scheduling.TaskExecutors;
 import io.nats.client.BaseConsumeOptions;
 import io.nats.client.Connection;
 import io.nats.client.ConsumeOptions;
@@ -42,6 +46,7 @@ import io.nats.client.Message;
 import io.nats.client.api.AckPolicy;
 import io.nats.client.api.ConsumerConfiguration;
 import jakarta.annotation.PreDestroy;
+import jakarta.inject.Named;
 import jakarta.inject.Singleton;
 import org.jspecify.annotations.Nullable;
 
@@ -49,13 +54,17 @@ import java.io.IOException;
 import java.time.Duration;
 import java.util.Arrays;
 import java.util.List;
+import java.util.OptionalLong;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionStage;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.ExecutionException;
+import java.util.concurrent.ExecutorService;
 
 /**
  * An {@link ExecutableMethodProcessor} which consumes the JetStream consumers of the methods of
- * {@link JetStreamListener} beans annotated with {@link JetStreamConsumer}.
+ * {@link JetStreamListener} beans annotated with {@link JetStreamConsumer}. A graceful shutdown processes the buffered
+ * messages, closing closes the consumers at once.
  *
  * @author Joachim Grimm
  * @since 5.2.0
@@ -64,7 +73,7 @@ import java.util.concurrent.ExecutionException;
 @Singleton
 @Bean(preDestroy = "close")
 public class JetStreamConsumerAdvice implements ExecutableMethodProcessor<JetStreamListener>,
-    ApplicationEventListener<ShutdownEvent>, AutoCloseable {
+    ApplicationEventListener<ShutdownEvent>, GracefulShutdownCapable, AutoCloseable {
 
     private static final Duration MINIMUM_EXPIRES = Duration.ofMillis(BaseConsumeOptions.MIN_EXPIRES_MILLS);
 
@@ -72,6 +81,8 @@ public class JetStreamConsumerAdvice implements ExecutableMethodProcessor<JetStr
     private final ConsumerResolver consumerResolver;
     private final NatsBinderRegistry binderRegistry;
     private final JetStreamListenerExceptionHandler exceptionHandler;
+    private final ExecutorService blockingExecutor;
+    private final Duration gracePeriod;
     private final List<JetStreamConsumerState> consumers = new CopyOnWriteArrayList<>();
 
     /**
@@ -81,15 +92,22 @@ public class JetStreamConsumerAdvice implements ExecutableMethodProcessor<JetStr
      * @param consumerResolver The resolver of the consumers
      * @param binderRegistry   The registry to bind arguments to the method
      * @param exceptionHandler The exception handler to use if the listener isn't a handler
+     * @param blockingExecutor The executor to shut the consumers down with
+     * @param gracePeriod      How long a graceful shutdown processes the buffered messages
      */
     public JetStreamConsumerAdvice(BeanContext beanContext,
                                    ConsumerResolver consumerResolver,
                                    NatsBinderRegistry binderRegistry,
-                                   JetStreamListenerExceptionHandler exceptionHandler) {
+                                   JetStreamListenerExceptionHandler exceptionHandler,
+                                   @Named(TaskExecutors.BLOCKING) ExecutorService blockingExecutor,
+                                   @Property(name = GracefulShutdownConfiguration.PREFIX + ".grace-period",
+                                       defaultValue = "15s") Duration gracePeriod) {
         this.beanContext = beanContext;
         this.consumerResolver = consumerResolver;
         this.binderRegistry = binderRegistry;
         this.exceptionHandler = exceptionHandler;
+        this.blockingExecutor = blockingExecutor;
+        this.gracePeriod = gracePeriod;
     }
 
     @Override
@@ -103,6 +121,18 @@ public class JetStreamConsumerAdvice implements ExecutableMethodProcessor<JetStr
             close();
             throw e;
         }
+    }
+
+    @Override
+    public CompletionStage<?> shutdownGracefully() {
+        return CompletableFuture.allOf(consumers.stream()
+            .map(state -> state.drain(gracePeriod))
+            .toArray(CompletableFuture[]::new));
+    }
+
+    @Override
+    public OptionalLong reportActiveTasks() {
+        return OptionalLong.of(consumers.stream().mapToLong(JetStreamConsumerState::activeTasks).sum());
     }
 
     @Override
@@ -132,7 +162,8 @@ public class JetStreamConsumerAdvice implements ExecutableMethodProcessor<JetStr
         ConsumerConfiguration configuration = consumer.configuration();
         boolean autoAck = !acknowledges && configuration != null && configuration.getAckPolicy() != AckPolicy.None;
 
-        JetStreamConsumerState state = new JetStreamConsumerState(connection, consumer, connection.createDispatcher());
+        JetStreamConsumerState state =
+            new JetStreamConsumerState(connection, consumer, connection.createDispatcher(), blockingExecutor);
         consumers.add(state);
         try {
             state.start(consumeOptions(batchSize, configuration),
@@ -235,7 +266,7 @@ public class JetStreamConsumerAdvice implements ExecutableMethodProcessor<JetStr
     }
 
     private static boolean isPositive(@Nullable Duration duration) {
-        return duration != null && !duration.isZero() && !duration.isNegative();
+        return duration != null && duration.isPositive();
     }
 
     private static void await(@Nullable Object result) throws Throwable {

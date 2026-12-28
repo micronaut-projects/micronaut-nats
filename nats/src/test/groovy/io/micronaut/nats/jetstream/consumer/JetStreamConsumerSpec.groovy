@@ -17,19 +17,30 @@ package io.micronaut.nats.jetstream.consumer
 
 import io.micronaut.context.ApplicationContext
 import io.micronaut.context.annotation.Requires
+import io.micronaut.context.event.ApplicationEventListener
+import io.micronaut.context.event.ShutdownEvent
+import io.micronaut.core.order.Ordered
 import io.micronaut.nats.jetstream.AbstractJetstreamTest
 import io.micronaut.nats.jetstream.annotation.JetStreamConsumer
 import io.micronaut.nats.jetstream.annotation.JetStreamListener
 import io.micronaut.nats.jetstream.bind.NatsAcknowledgement
 import io.micronaut.nats.jetstream.exception.JetStreamListenerException
 import io.micronaut.nats.jetstream.exception.JetStreamListenerExceptionHandler
+import io.nats.client.Connection
 import io.nats.client.JetStream
 import io.nats.client.JetStreamManagement
+import io.nats.client.Nats
+import io.nats.client.api.ConsumerInfo
+import jakarta.inject.Singleton
+import spock.lang.Unroll
 import spock.util.concurrent.PollingConditions
 
+import java.time.Duration
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.CompletionStage
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 
 class JetStreamConsumerSpec extends AbstractJetstreamTest {
 
@@ -40,6 +51,7 @@ class JetStreamConsumerSpec extends AbstractJetstreamTest {
     void "a message is acknowledged once its stage completes, and stays unacknowledged when the stage fails"() {
         given:
         ApplicationContext context = startContext(
+                "consumer": "stage",
                 (CONSUMERS + ".stage.filter-subject"): "subject.stage",
                 (CONSUMERS + ".stage.ack-wait"): "10s",
                 (CONSUMERS + ".manual.filter-subject"): "subject.manual",
@@ -101,7 +113,133 @@ class JetStreamConsumerSpec extends AbstractJetstreamTest {
         context.close()
     }
 
+    void "a graceful shutdown processes and acknowledges the buffered messages"() {
+        given:
+        ApplicationContext context = startContext(
+                "consumer": "slow",
+                "micronaut.lifecycle.graceful-shutdown.enabled": true,
+                (CONSUMERS + ".slow.filter-subject"): "subject.slow",
+                (CONSUMERS + ".slow.max-expires"): "1s")
+        SlowListener listener = context.getBean(SlowListener)
+        JetStream jetStream = context.getBean(JetStream)
+
+        when: "an idle pull request expired before the messages arrive"
+        sleep 1500
+        (1..10).each { jetStream.publish("subject.slow", "$it".toString().bytes) }
+
+        then: "all messages are delivered to the client, most of them still buffered"
+        conditions.eventually { assert consumerInfo("slow").delivered.consumerSequence == 10 }
+        listener.received.size() < 10
+
+        when:
+        long started = System.nanoTime()
+        context.close()
+        Duration shutdown = Duration.ofNanos(System.nanoTime() - started)
+
+        then:
+        listener.received == ["1", "2", "3", "4", "5", "6", "7", "8", "9", "10"]
+        shutdown < Duration.ofSeconds(10)
+        consumerInfo("slow").numAckPending == 0
+        consumerInfo("slow").ackFloor.consumerSequence == 10
+    }
+
+    @Unroll
+    void "messages which a shutdown does not process stay unacknowledged, graceful shutdown enabled: #graceful"() {
+        given:
+        ApplicationContext context = startContext(
+                "consumer": "blocking",
+                "micronaut.lifecycle.graceful-shutdown.enabled": graceful,
+                "micronaut.lifecycle.graceful-shutdown.grace-period": "1s",
+                (CONSUMERS + ".blocking.filter-subject"): "subject.blocking")
+        BlockingListener listener = context.getBean(BlockingListener)
+        JetStream jetStream = context.getBean(JetStream)
+
+        when:
+        ["one", "two", "three"].each { jetStream.publish("subject.blocking", it.bytes) }
+
+        then:
+        conditions.eventually {
+            assert listener.received == ["one"]
+            assert consumerInfo("blocking").numAckPending == 3
+        }
+
+        when: "the running method only returns during the shutdown, while the connection is still open"
+        long started = System.nanoTime()
+        context.close()
+        Duration shutdown = Duration.ofNanos(System.nanoTime() - started)
+
+        then:
+        shutdown < Duration.ofSeconds(5)
+        listener.received == ["one"]
+        consumerInfo("blocking").numAckPending >= 2
+
+        where:
+        graceful << [true, false]
+    }
+
+    private static ConsumerInfo consumerInfo(String consumer) {
+        Connection connection = Nats.connect("nats://localhost:${natsContainer.getMappedPort(4222)}")
+        try {
+            return connection.jetStreamManagement().getConsumerInfo("widgets", consumer)
+        } finally {
+            connection.close()
+        }
+    }
+
     @Requires(property = "spec.name", value = "JetStreamConsumerSpec")
+    @Requires(property = "consumer", value = "slow")
+    @JetStreamListener
+    static class SlowListener {
+
+        final List<String> received = new CopyOnWriteArrayList<>()
+
+        @JetStreamConsumer("slow")
+        void receive(byte[] data) {
+            sleep 200
+            received << new String(data)
+        }
+    }
+
+    @Requires(property = "spec.name", value = "JetStreamConsumerSpec")
+    @Requires(property = "consumer", value = "blocking")
+    @JetStreamListener
+    static class BlockingListener {
+
+        final List<String> received = new CopyOnWriteArrayList<>()
+        final CountDownLatch release = new CountDownLatch(1)
+
+        @JetStreamConsumer("blocking")
+        void receive(byte[] data) {
+            received << new String(data)
+            release.await(30, TimeUnit.SECONDS)
+        }
+    }
+
+    @Singleton
+    @Requires(property = "spec.name", value = "JetStreamConsumerSpec")
+    @Requires(property = "consumer", value = "blocking")
+    static class ReleaseOnShutdown implements ApplicationEventListener<ShutdownEvent>, Ordered {
+
+        private final BlockingListener listener
+
+        ReleaseOnShutdown(BlockingListener listener) {
+            this.listener = listener
+        }
+
+        @Override
+        void onApplicationEvent(ShutdownEvent event) {
+            listener.release.countDown()
+            sleep 1000
+        }
+
+        @Override
+        int getOrder() {
+            return Ordered.LOWEST_PRECEDENCE
+        }
+    }
+
+    @Requires(property = "spec.name", value = "JetStreamConsumerSpec")
+    @Requires(property = "consumer", value = "stage")
     @JetStreamListener
     static class StageListener implements JetStreamListenerExceptionHandler {
 

@@ -54,6 +54,23 @@ The messages are requested in batches and buffered until the method takes them, 
 
 The default is the one of the client, `500`, or the `max-batch` of the consumer if that is lower.
 
+=== Graceful shutdown
+
+By default the consumers are closed at once when the application shuts down. The messages which are buffered and not yet processed stay unacknowledged, and the server redelivers them after the `ack-wait`. To process them first, enable the graceful shutdown of Micronaut:
+
+[configuration]
+----
+micronaut:
+  lifecycle:
+    graceful-shutdown:
+      enabled: true
+      grace-period: 30s
+----
+
+The buffered messages are then processed for at most the `grace-period`, `15s` by default. When that is exceeded, the running method is interrupted and the remaining messages stay unacknowledged. Set a `grace-period` of `0` to close the consumers at once. Code which calls the `GracefulShutdownManager` itself and waits longer than the `grace-period` has to increase it.
+
+The buffered messages of an ordered consumer which are not processed are lost. After a restart they are only read again when the deliver policy of the consumer covers them.
+
 === Threads
 
 Each listener method holds one thread of the `consumer` executor, which is a fixed pool by default. An application with many listeners can exhaust it, in which case the pool has to be configured with more threads:
