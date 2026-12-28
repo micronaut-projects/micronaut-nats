@@ -21,9 +21,11 @@ import io.micronaut.aop.MethodInterceptor
 import io.micronaut.aop.MethodInvocationContext
 import io.micronaut.context.ApplicationContext
 import io.micronaut.context.annotation.Property
+import io.micronaut.context.annotation.Replaces
 import io.micronaut.context.annotation.Requires
 import io.micronaut.messaging.annotation.MessageHeader
 import io.micronaut.nats.AbstractNatsTest
+import io.micronaut.nats.exception.DefaultNatsListenerExceptionHandler
 import io.micronaut.nats.exception.NatsListenerException
 import io.micronaut.nats.exception.NatsListenerExceptionHandler
 import io.micronaut.nats.service.annotation.NatsEndpoint
@@ -35,6 +37,7 @@ import io.nats.client.Subscription
 import io.nats.service.Discovery
 import io.nats.service.InfoResponse
 import jakarta.inject.Singleton
+import reactor.core.publisher.Mono
 import spock.lang.AutoCleanup
 import spock.lang.Shared
 import spock.util.concurrent.PollingConditions
@@ -48,6 +51,7 @@ import java.util.concurrent.CompletableFuture
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 
 class NatsServiceSpec extends AbstractNatsTest {
 
@@ -97,8 +101,11 @@ class NatsServiceSpec extends AbstractNatsTest {
 
         then:
         reply.headers.getFirst("Nats-Service-Error-Code") == code
-        reply.headers.getFirst("Nats-Service-Error").startsWith(error)
+        reply.headers.getFirst("Nats-Service-Error") == description
         text(reply) == body
+        conditions.eventually {
+            assert lastError(connection, "FailingService", subject) == description
+        }
 
         when:
         request(connection, subject, "42")
@@ -106,14 +113,17 @@ class NatsServiceSpec extends AbstractNatsTest {
         then:
         conditions.eventually {
             assert service.handled*.message == reported * 2
+            assert service.handled*.cause*.class*.simpleName == causes * 2
         }
 
         where:
-        subject               | code  | error                                                                                                                                       | body      | reported
-        "fail.rejected"       | "404" | "No such order"                                                                                                                             | "gone 42" | []
-        "fail.broken"         | "500" | "java.lang.IllegalStateException: broken f?r"                                                                                               | ""        | ["An error occurred processing the message"]
-        "fail.header"         | "400" | "io.micronaut.core.bind.exceptions.UnsatisfiedArgumentException"                                                                            | ""        | ["An error occurred binding the message to the method"]
-        "fail.unserializable" | "500" | "io.micronaut.core.serialize.exceptions.SerializationException: Could not find a serializer for the result of type [java.net.URI]"          | ""        | ["An error occurred processing the message"]
+        subject               | code  | description       | body      | reported                                                 | causes
+        "fail.rejected"       | "404" | "No such order"   | "gone 42" | []                                                       | []
+        "fail.described"      | "409" | "broken f?r"      | ""        | []                                                       | []
+        "fail.broken"         | "500" | "Internal error"  | ""        | ["An error occurred processing the message"]             | ["IllegalStateException"]
+        "fail.header"         | "400" | "Invalid request" | ""        | ["An error occurred binding the message to the method"]  | ["UnsatisfiedArgumentException"]
+        "fail.unserializable" | "500" | "Internal error"  | ""        | ["An error occurred processing the message"]             | ["SerializationException"]
+        "fail.body"           | "500" | "Internal error"  | ""        | ["An error occurred serializing the body of the error"]  | ["SerializationException"]
     }
 
     void "an endpoint replies once it has a result: #subject"() {
@@ -148,9 +158,7 @@ class NatsServiceSpec extends AbstractNatsTest {
             [null, "interrupted"],
             [null, "normal"]
         ]
-        replies[0].headers.getFirst("Nats-Service-Error") == "java.lang.IllegalStateException: broken"
-        replies[1].headers.getFirst("Nats-Service-Error") ==
-            "java.lang.IllegalArgumentException: Message payload size exceed server configuration 2097152 vs 1048576"
+        replies.take(2)*.headers*.getFirst("Nats-Service-Error") == ["Internal error", "Internal error"]
         inbox.nextMessage(Duration.ofMillis(500)) == null
 
         cleanup:
@@ -212,6 +220,57 @@ class NatsServiceSpec extends AbstractNatsTest {
         cleanup:
         service?.release?.countDown()
         shutdownContext?.close()
+    }
+
+    void "a graceful shutdown ends the waits for publishers and drops the requests which wait for a thread at the end of the grace period"() {
+        given:
+        ApplicationContext shutdownContext = startContext(THREADS + [
+            "spec.name"                                         : "NatsServiceSpec.endless",
+            "nats.default.use-dispatcher-with-executor"         : true,
+            "micronaut.lifecycle.graceful-shutdown.grace-period": "1s"])
+        EndlessService service = shutdownContext.getBean(EndlessService)
+        Connection connection = shutdownContext.getBean(Connection)
+
+        when: "there are more requests than threads"
+        60.times { connection.publish("endless.work", "one".bytes) }
+
+        then:
+        conditions.eventually {
+            assert service.subscribed.get() > 0
+        }
+
+        when:
+        shutdownContext.getBean(GracefulShutdownManager).shutdownGracefully().toCompletableFuture().get(10, TimeUnit.SECONDS)
+
+        then:
+        service.called.get() < 60
+        conditions.eventually {
+            assert service.cancelled.get() == service.subscribed.get()
+        }
+        shutdownContext.running
+
+        cleanup:
+        shutdownContext?.close()
+    }
+
+    void "an application without a service starts while its broker is offline, and creates no exception handler"() {
+        given:
+        int unused = new ServerSocket(0).withCloseable { it.localPort }
+
+        when:
+        ApplicationContext offline = startContext(["spec.name"             : "NatsServiceSpec.offline",
+                                                   "nats.default.addresses": ["nats://localhost:$unused".toString()]])
+
+        then:
+        offline.getActiveBeanRegistrations(NatsListenerExceptionHandler).empty
+
+        cleanup:
+        offline?.close()
+    }
+
+    private static String lastError(Connection connection, String service, String subject) {
+        new Discovery(connection, 1000, 1, "ACME").stats(service)
+            .first().endpointStatsList.find { it.subject == subject }.lastError
     }
 
     private static Message request(Connection connection, String subject, String body) {
@@ -279,9 +338,19 @@ class NatsServiceSpec extends AbstractNatsTest {
             throw new NatsServiceException(404, "No such order", "gone " + id)
         }
 
+        @NatsEndpoint(subject = "fail.described")
+        String described(String id) {
+            throw new NatsServiceException(409, "broken\nfür")
+        }
+
+        @NatsEndpoint(subject = "fail.body")
+        String unserializableBody(String id) {
+            throw new NatsServiceException(404, "No such order", URI.create("orders:" + id))
+        }
+
         @NatsEndpoint(subject = "fail.broken")
         String broken(String id) {
-            throw new IllegalStateException("broken\nfür")
+            throw new IllegalStateException("the password of $id is wrong")
         }
 
         @NatsEndpoint(subject = "fail.header")
@@ -382,6 +451,36 @@ class NatsServiceSpec extends AbstractNatsTest {
     @NatsService(name = "Empty", version = "1.0.0")
     @Requires(property = "spec.invalid", value = "no endpoint")
     static class EmptyService {
+    }
+
+    @NatsService(name = "EndlessService", version = "1.0.0")
+    @Requires(property = "spec.name", value = "NatsServiceSpec.endless")
+    static class EndlessService {
+
+        final AtomicInteger called = new AtomicInteger()
+        final AtomicInteger subscribed = new AtomicInteger()
+        final AtomicInteger cancelled = new AtomicInteger()
+
+        @NatsEndpoint(subject = "endless.work")
+        Mono<String> work(String value) {
+            called.incrementAndGet()
+            Mono.<String> never()
+                .doOnSubscribe { subscribed.incrementAndGet() }
+                .doOnCancel { cancelled.incrementAndGet() }
+        }
+    }
+
+    @Singleton
+    @Replaces(DefaultNatsListenerExceptionHandler)
+    @Requires(property = "spec.name", value = "NatsServiceSpec.offline")
+    static class ConnectedExceptionHandler implements NatsListenerExceptionHandler {
+
+        ConnectedExceptionHandler(Connection connection) {
+        }
+
+        @Override
+        void handle(NatsListenerException exception) {
+        }
     }
 
     @NatsService(name = "SlowService", version = "1.0.0")

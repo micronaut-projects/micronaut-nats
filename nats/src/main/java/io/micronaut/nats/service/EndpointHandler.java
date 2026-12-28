@@ -39,6 +39,7 @@ import java.util.function.Supplier;
  * Handles the requests of one endpoint: it binds the arguments, calls the method and replies. Each request with a reply
  * subject gets one reply, so nothing is thrown once it is sent, as jnats would answer that with another one. An
  * interrupt that the method leaves behind is cleared, as jnats would discard the reply and stop the dispatcher.
+ * The reply to an unexpected error does not say what it is, which only the exception handler is told.
  *
  * @since 5.2.0
  */
@@ -85,7 +86,7 @@ final class EndpointHandler {
 
     void handle(EndpointRequest request) {
         try {
-            NatsObservation observation = observations.get();
+            NatsObservation observation = observe();
             EndpointReply reply = send(request, reply(request));
             complete(observation, reply.error());
             NatsListenerException failure = reply.failure();
@@ -94,6 +95,17 @@ final class EndpointHandler {
             }
         } finally {
             Thread.interrupted();
+        }
+    }
+
+    @SuppressWarnings("java:S1181")
+    private NatsObservation observe() {
+        try {
+            return observations.get();
+        } catch (Throwable e) {
+            LOG.warn("Failed to start the observation of the NATS endpoint {}.{}",
+                method.getDeclaringType().getName(), method.getMethodName(), e);
+            return error -> { };
         }
     }
 
@@ -107,17 +119,21 @@ final class EndpointHandler {
         }
     }
 
+    @SuppressWarnings("java:S1181")
     private EndpointReply send(EndpointRequest request, EndpointReply reply) {
         try {
             reply.sendTo(request);
             return reply;
-        } catch (RuntimeException e) {
+        } catch (Throwable e) {
             NatsListenerException failure = reply.failure();
             if (failure != null) {
                 failure.addSuppressed(e);
                 return reply;
             }
-            return send(request, failed(500, "An error occurred sending the reply", e, request));
+            if (reply.error() != null) {
+                e.addSuppressed(reply.error());
+            }
+            return send(request, internalError("An error occurred sending the reply", e, request));
         }
     }
 
@@ -131,14 +147,14 @@ final class EndpointHandler {
             } catch (NatsServiceException e) {
                 return serviceError(e, request);
             } catch (Exception e) {
-                return failed(400, "An error occurred binding the message to the method", e, request);
+                return invalidRequest(e, request);
             }
             Object returnedValue = results.await(bound.invoke(bean), suspended);
             return EndpointReply.success(isVoid ? null : serialize(returnedValue, resultType));
         } catch (NatsServiceException e) {
             return serviceError(e, request);
         } catch (Throwable e) {
-            return failed(500, "An error occurred processing the message", e, request);
+            return internalError("An error occurred processing the message", e, request);
         }
     }
 
@@ -153,7 +169,8 @@ final class EndpointHandler {
         try {
             return EndpointReply.error(error, serialize(error.getBody(), null));
         } catch (Throwable e) {
-            return failed(500, "An error occurred serializing the body of the error", e, request);
+            e.addSuppressed(error);
+            return internalError("An error occurred serializing the body of the error", e, request);
         }
     }
 
@@ -170,8 +187,13 @@ final class EndpointHandler {
         return serDes.serialize(value);
     }
 
-    private EndpointReply failed(int code, String message, Throwable error, EndpointRequest request) {
-        return EndpointReply.failed(code, String.valueOf(error),
+    private EndpointReply invalidRequest(Throwable error, EndpointRequest request) {
+        return EndpointReply.failed(400, "Invalid request",
+            new NatsListenerException("An error occurred binding the message to the method", error, bean, request));
+    }
+
+    private EndpointReply internalError(String message, Throwable error, EndpointRequest request) {
+        return EndpointReply.failed(500, "Internal error",
             new NatsListenerException(message, error, bean, request));
     }
 

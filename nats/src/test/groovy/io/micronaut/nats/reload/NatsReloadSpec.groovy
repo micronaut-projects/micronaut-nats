@@ -27,6 +27,7 @@ import io.micronaut.nats.jetstream.intercept.JetStreamIntroductionAdvice
 import io.micronaut.nats.jetstream.intercept.JetStreamPushConsumerAdvice
 import io.micronaut.nats.serdes.NatsMessageSerDes
 import io.micronaut.nats.serdes.NatsMessageSerDesRegistry
+import io.micronaut.nats.service.NatsServiceProcessor
 import io.micronaut.nats.service.annotation.NatsEndpoint
 import io.micronaut.nats.service.annotation.NatsService
 import io.micronaut.nats.service.annotation.NatsServiceClient
@@ -426,6 +427,7 @@ class NatsReloadSpec extends Specification {
         given:
         devContext(true, ['spec.service': true])
         ReloadService service = context.getBean(ReloadService)
+        NatsServiceProcessor processor = context.getBean(NatsServiceProcessor)
 
         expect:
         oneServiceReplies()
@@ -434,6 +436,15 @@ class NatsReloadSpec extends Specification {
         context.publishEvent(classChange([] as Set, [new ClassChange(ReloadSerDes.name, ClassChange.Kind.MODIFIED)], ReloadStrategy.RELOAD))
 
         then:
+        !context.getBean(NatsServiceProcessor).is(processor)
+        oneServiceReplies()
+
+        when: 'a module recreates the binder registry for a change of its own'
+        processor = context.getBean(NatsServiceProcessor)
+        context.recreate(context.getBean(NatsBinderRegistry))
+
+        then: 'the processor, which resolved it for the service, is not kept with the old one'
+        !context.getBean(NatsServiceProcessor).is(processor)
         oneServiceReplies()
 
         when: 'the launcher swaps the definition of the service for another of the same class'

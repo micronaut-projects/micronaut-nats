@@ -16,6 +16,7 @@
 package io.micronaut.nats.service;
 
 import io.micronaut.context.BeanContext;
+import io.micronaut.context.BeanDependencyResolver;
 import io.micronaut.context.annotation.Context;
 import io.micronaut.context.annotation.Property;
 import io.micronaut.context.processor.BeanDefinitionProcessor;
@@ -59,6 +60,10 @@ import java.util.concurrent.ExecutorService;
  * Starts a NATS service for each bean annotated with {@link NatsService}, with an endpoint for each of its
  * {@link NatsEndpoint} methods. A graceful shutdown stops the discovery of the services and then processes the buffered
  * requests, closing closes the endpoints at once.
+ * <p>
+ * The binder and serializer registries and the exception handler are created for the first service, so that an
+ * application without one does not create them. They are resolved as dependencies of this bean, so that it is destroyed,
+ * and its services with it, when one of them is recreated.
  *
  * @since 5.2.0
  */
@@ -67,11 +72,7 @@ import java.util.concurrent.ExecutorService;
 public final class NatsServiceProcessor
     implements BeanDefinitionProcessor<NatsService>, GracefulShutdownCapable, AutoCloseable {
 
-    private final NatsBinderRegistry binderRegistry;
-
-    private final NatsMessageSerDesRegistry serDesRegistry;
-
-    private final NatsListenerExceptionHandler exceptionHandler;
+    private final BeanDependencyResolver dependencies;
 
     private final ExecutorService blockingExecutor;
 
@@ -82,22 +83,17 @@ public final class NatsServiceProcessor
     private final Map<BeanDefinition<?>, RunningNatsService> services = new ConcurrentHashMap<>();
 
     /**
-     * @param binderRegistry   The registry to bind arguments to the method
-     * @param serDesRegistry   The serialization/deserialization registry
-     * @param exceptionHandler The exception handler to use if the service isn't a handler
+     * @param dependencies     Resolves the binder registry, the serializer registry and the exception handler
      * @param blockingExecutor The executor to shut the endpoints down with
      * @param gracePeriod      How long a graceful shutdown processes the buffered requests
      * @param observers        The observers of the requests
      */
-    public NatsServiceProcessor(NatsBinderRegistry binderRegistry,
-        NatsMessageSerDesRegistry serDesRegistry, NatsListenerExceptionHandler exceptionHandler,
+    public NatsServiceProcessor(BeanDependencyResolver dependencies,
         @Named(TaskExecutors.BLOCKING) ExecutorService blockingExecutor,
         @Property(name = GracefulShutdownConfiguration.PREFIX + ".grace-period",
             defaultValue = "15s") Duration gracePeriod,
         NatsObservers observers) {
-        this.binderRegistry = binderRegistry;
-        this.serDesRegistry = serDesRegistry;
-        this.exceptionHandler = exceptionHandler;
+        this.dependencies = dependencies;
         this.blockingExecutor = blockingExecutor;
         this.gracePeriod = gracePeriod;
         this.observers = observers;
@@ -158,6 +154,9 @@ public final class NatsServiceProcessor
                 .ifPresent(config -> builder.prefix(config.getServicePrefix()));
             String serviceType = NatsObservers.targetType(definition).getName();
             String serviceName = annotation.stringValue("name").orElse("");
+            NatsBinderRegistry binderRegistry = dependencies.getBean(NatsBinderRegistry.class);
+            NatsMessageSerDesRegistry serDesRegistry = dependencies.getBean(NatsMessageSerDesRegistry.class);
+            NatsListenerExceptionHandler exceptionHandler = dependencies.getBean(NatsListenerExceptionHandler.class);
             endpoints.forEach((method, declaration) -> {
                 EndpointHandler handler = new EndpointHandler(bean, method, binderRegistry, serDesRegistry,
                     exceptionHandler, results,

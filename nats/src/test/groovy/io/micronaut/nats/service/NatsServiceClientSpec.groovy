@@ -70,6 +70,9 @@ class NatsServiceClientSpec extends AbstractNatsTest {
 
         then:
         service.removed == ["apple"]
+
+        and:
+        client.removeForBytes("banana") == new byte[0]
     }
 
     void "a request has the headers of its client and of its own arguments only"() {
@@ -295,6 +298,9 @@ class NatsServiceClientSpec extends AbstractNatsTest {
 
         @NatsEndpoint(subject = "stock.report.*")
         String unaddressed()
+
+        @NatsEndpoint(subject = "stock.remove", name = "remove")
+        byte[] removeForBytes(String item)
     }
 
     @NatsServiceClient("Audit")

@@ -75,18 +75,18 @@ An error is a reply with the headers `Nats-Service-Error-Code` and `Nats-Service
 
 |The arguments can not be bound
 |`400`
-|The class and the message of the exception
+|`Invalid request`
 |Empty
 |Called
 
-|Any other failure, also a result that can not be serialized or sent
+|Any other failure, also a result or a body of an error that can not be serialized, or a reply that can not be sent
 |`500`
-|The class and the message of the exception
+|`Internal error`
 |Empty
 |Called
 |===
 
-IMPORTANT: The class and the message of an unexpected exception reach the caller. NATS intends the description of an error to be shown to users, so throw a `NatsServiceException` for the errors that you expect.
+IMPORTANT: NATS intends the description of an error to be shown to users, so the details of an unexpected exception, such as its class and its message, don't reach the caller: they go to the exception handler and the log only. Throw a `NatsServiceException` for the errors that callers should understand.
 
 A description is sent as a header: line breaks and tabs become spaces, other characters than printable ASCII are replaced by `?`, and it is cut at 1024 characters. The body of a `NatsServiceException` is serialized like a result.
 
@@ -135,13 +135,13 @@ A subject with wildcards needs a `@Subject` argument with the subject to request
 String report(@Subject String subject);
 ----
 
-An empty reply is `null`, an empty reactive type or a `CompletionStage` that completes with `null`. A method with a primitive return type fails then, so use the wrapper type.
+An empty reply is `null`, an empty reactive type or a `CompletionStage` that completes with `null`. A method with a primitive return type fails then, so use the wrapper type. Where the result is a `byte[]`, it is an empty array instead.
 
 === Timeouts and failures
 
 A request without a reply fails as that of a `@NatsClient`, and `@RequestTimeout` and `request-timeout` apply as well, see <<rpc, Request-Reply>>.
 
-An endpoint that calls another service and doesn't catch its `NatsServiceErrorException` replies with a `500`. To pass the error on, catch it and throw a `NatsServiceException`.
+An endpoint that calls another service and doesn't catch its `NatsServiceErrorException` replies with a `500` `Internal error`. To pass the error on, catch it and throw a `NatsServiceException`.
 
 Where an application has both the service and the client of a contract, inject the client by its own type: the contract type matches both beans.
 
