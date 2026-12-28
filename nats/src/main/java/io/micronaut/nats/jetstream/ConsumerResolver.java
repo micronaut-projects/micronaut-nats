@@ -35,8 +35,12 @@ import jakarta.inject.Singleton;
 import org.jspecify.annotations.Nullable;
 
 import java.io.IOException;
+import java.util.Collection;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Optional;
+import java.util.Set;
+import java.util.stream.Stream;
 
 /**
  * Resolves the consumers referred to by {@link JetStreamConsumer}. A consumer is never created here, except for an
@@ -76,7 +80,62 @@ public final class ConsumerResolver {
             context.getCachedConsumerInfo().getConsumerConfiguration());
     }
 
-    ConsumerContext durableContext(Reference reference) {
+    /**
+     * @param reference The reference, whose stream may not be set
+     * @param used      The consumers in use, which are candidates besides the declared ones
+     * @return The reference with its stream
+     */
+    public Reference locate(Reference reference, Collection<ResolvedConsumer> used) {
+        List<DeclaredConsumer> declared = declared(reference);
+        if (reference.stream() != null) {
+            return reference;
+        }
+        List<String> streams = Stream.concat(
+                declared.stream().filter(reference::matches).map(DeclaredConsumer::stream),
+                used.stream().filter(reference::matchesName).map(ResolvedConsumer::stream))
+            .distinct()
+            .toList();
+        if (streams.size() > 1) {
+            throw ambiguous(reference, streams);
+        }
+        if (streams.isEmpty()) {
+            throw notDeclared(reference, declared);
+        }
+        return new Reference(reference.connection(), streams.get(0), reference.name());
+    }
+
+    /**
+     * @param connection The name of the connection
+     * @param used       The consumers in use, which are named besides the declared ones
+     * @return The names of the consumers of the connection
+     */
+    public Set<String> names(String connection, Collection<ResolvedConsumer> used) {
+        Set<String> names = new LinkedHashSet<>();
+        declared(connection).forEach(consumer -> names.add(consumer.name()));
+        used.stream()
+            .filter(consumer -> consumer.connection().equals(connection))
+            .forEach(consumer -> names.add(consumer.name()));
+        return names;
+    }
+
+    /**
+     * @param reference The reference to a consumer
+     * @throws IllegalArgumentException If the consumer is ordered, which only exists while it is consumed
+     */
+    public void requireDurable(Reference reference) {
+        single(reference, declared(reference))
+            .filter(DeclaredConsumer::isOrdered)
+            .ifPresent(ordered -> {
+                throw new IllegalArgumentException("The " + reference.describe(ordered.stream())
+                    + " is ordered, it only exists while it is consumed");
+            });
+    }
+
+    /**
+     * @param reference The reference to a durable consumer
+     * @return The context to consume it with
+     */
+    public ConsumerContext durableContext(Reference reference) {
         JetStream jetStream = jetStream(reference);
         List<DeclaredConsumer> declared = declared(reference);
         Optional<DeclaredConsumer> consumer = single(reference, declared);
@@ -105,7 +164,11 @@ public final class ConsumerResolver {
     }
 
     private List<DeclaredConsumer> declared(Reference reference) {
-        return declaredConsumers.of(declaredConsumers.jetStreamConfiguration(reference.connection()));
+        return declared(reference.connection());
+    }
+
+    private List<DeclaredConsumer> declared(String connection) {
+        return declaredConsumers.of(declaredConsumers.jetStreamConfiguration(connection));
     }
 
     private static String stream(Reference reference,
@@ -145,11 +208,16 @@ public final class ConsumerResolver {
             .filter(reference::matches)
             .toList();
         if (matches.size() > 1) {
-            throw new ConfigurationException("The consumer '" + reference.name() + "' on connection '"
-                + reference.connection() + "' is declared for the streams "
-                + matches.stream().map(DeclaredConsumer::stream).toList() + ", set the stream of @JetStreamConsumer");
+            throw ambiguous(reference, matches.stream().map(DeclaredConsumer::stream).toList());
         }
         return matches.stream().findFirst();
+    }
+
+    private static ConfigurationException ambiguous(Reference reference, List<String> streams) {
+        return new ConfigurationException("The consumer '" + reference.name() + "' on connection '"
+            + reference.connection() + "' is declared for the streams " + streams
+            + ", set the stream of @JetStreamConsumer, or pass the connection, stream and name to the "
+            + "JetStreamConsumerRegistry");
     }
 
     private static ConfigurationException notDeclared(Reference reference, List<DeclaredConsumer> declared) {
@@ -215,6 +283,17 @@ public final class ConsumerResolver {
                         .filter(StringUtils::isNotEmpty)
                         .orElse(null),
                     name));
+        }
+
+        /**
+         * @return A description of the consumer for messages
+         */
+        public String describe() {
+            return describe(stream == null ? "<stream>" : stream);
+        }
+
+        boolean matchesName(ResolvedConsumer consumer) {
+            return consumer.connection().equals(connection) && consumer.name().equals(name);
         }
 
         boolean matches(DeclaredConsumer consumer) {

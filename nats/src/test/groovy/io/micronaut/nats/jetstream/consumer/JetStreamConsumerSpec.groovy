@@ -21,6 +21,7 @@ import io.micronaut.context.event.ApplicationEventListener
 import io.micronaut.context.event.ShutdownEvent
 import io.micronaut.core.order.Ordered
 import io.micronaut.nats.jetstream.AbstractJetstreamTest
+import io.micronaut.nats.jetstream.JetStreamConsumerRegistry
 import io.micronaut.nats.jetstream.annotation.JetStreamConsumer
 import io.micronaut.nats.jetstream.annotation.JetStreamListener
 import io.micronaut.nats.jetstream.bind.NatsAcknowledgement
@@ -36,6 +37,7 @@ import spock.lang.Unroll
 import spock.util.concurrent.PollingConditions
 
 import java.time.Duration
+import java.time.ZonedDateTime
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.CompletionStage
 import java.util.concurrent.CopyOnWriteArrayList
@@ -143,6 +145,45 @@ class JetStreamConsumerSpec extends AbstractJetstreamTest {
         consumerInfo("slow").ackFloor.consumerSequence == 10
     }
 
+    void "the registry pauses, resumes and resets the consumer of a listener method"() {
+        given:
+        ApplicationContext context = startContext(
+                "consumer": "controlled",
+                (CONSUMERS + ".controlled.filter-subject"): "subject.controlled")
+        ControlledListener listener = context.getBean(ControlledListener)
+        JetStreamConsumerRegistry registry = context.getBean(JetStreamConsumerRegistry)
+        JetStream jetStream = context.getBean(JetStream)
+
+        when:
+        jetStream.publish("subject.controlled", "one".bytes)
+
+        then:
+        conditions.eventually { assert listener.received == ["one"] }
+
+        when:
+        registry.pause("controlled", ZonedDateTime.now().plusMinutes(5))
+        jetStream.publish("subject.controlled", "two".bytes)
+        sleep 1000
+
+        then:
+        listener.received == ["one"]
+
+        when:
+        registry.resume("controlled")
+
+        then:
+        conditions.eventually { assert listener.received == ["one", "two"] }
+
+        when:
+        registry.reset("controlled", 1)
+
+        then:
+        conditions.eventually { assert listener.received == ["one", "two", "one", "two"] }
+
+        cleanup:
+        context.close()
+    }
+
     @Unroll
     void "messages which a shutdown does not process stay unacknowledged, graceful shutdown enabled: #graceful"() {
         given:
@@ -212,6 +253,19 @@ class JetStreamConsumerSpec extends AbstractJetstreamTest {
         void receive(byte[] data) {
             received << new String(data)
             release.await(30, TimeUnit.SECONDS)
+        }
+    }
+
+    @Requires(property = "spec.name", value = "JetStreamConsumerSpec")
+    @Requires(property = "consumer", value = "controlled")
+    @JetStreamListener
+    static class ControlledListener {
+
+        final List<String> received = new CopyOnWriteArrayList<>()
+
+        @JetStreamConsumer("controlled")
+        void receive(byte[] data) {
+            received << new String(data)
         }
     }
 

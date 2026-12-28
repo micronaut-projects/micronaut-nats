@@ -54,6 +54,21 @@ The messages are requested in batches and buffered until the method takes them, 
 
 The default is the one of the client, `500`, or the `max-batch` of the consumer if that is lower.
 
+=== Programmatic access
+
+To call `fetch`, `iterate` or `next` on a consumer, inject its `ConsumerContext`, see <<pullconsumer, Pull based>>.
+
+The api:nats.jetstream.JetStreamConsumerRegistry[] gives access to the consumers which are declared or used by a listener method: the `MessageConsumer` of a listener method, the `ConsumerContext` of a consumer, and the names of the consumers. A consumer is referred to by its name on the default connection, or by its connection, stream and name:
+
+[source,java]
+----
+registry.pause("order-listener", ZonedDateTime.now().plusMinutes(10));
+registry.resume("order-listener");
+registry.reset("order-listener", 1);
+----
+
+`pause`, `resume` and `reset` act on the server, so they affect every instance of every application which uses the consumer. `reset` with a stream sequence delivers the messages from there on again, without one it delivers the unacknowledged messages again. The server only accepts a sequence for a consumer with the deliver policy `all`, `by_start_sequence` or `by_start_time`, and none before its configured start. `pause` needs server 2.11 and `reset` server 2.14. An ordered consumer only exists while it is consumed, only its `MessageConsumer` is available.
+
 === Graceful shutdown
 
 By default the consumers are closed at once when the application shuts down. The messages which are buffered and not yet processed stay unacknowledged, and the server redelivers them after the `ack-wait`. To process them first, enable the graceful shutdown of Micronaut:

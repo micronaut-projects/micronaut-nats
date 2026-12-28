@@ -29,6 +29,7 @@ import org.slf4j.LoggerFactory;
 
 import java.io.IOException;
 import java.time.Duration;
+import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.Executor;
 import java.util.concurrent.RejectedExecutionException;
@@ -74,10 +75,18 @@ final class JetStreamConsumerState {
             .consume(options, dispatcher, message -> handle(handler, message));
     }
 
-    boolean consumes(ConsumerResolver.ResolvedConsumer other) {
-        return consumer.connection().equals(other.connection())
-            && consumer.stream().equals(other.stream())
-            && consumer.name().equals(other.name());
+    boolean consumes(String connectionName, String stream, String name) {
+        return consumer.connection().equals(connectionName)
+            && consumer.stream().equals(stream)
+            && consumer.name().equals(name);
+    }
+
+    ConsumerResolver.ResolvedConsumer consumer() {
+        return consumer;
+    }
+
+    Optional<MessageConsumer> messageConsumer() {
+        return Optional.ofNullable(messageConsumer);
     }
 
     CompletableFuture<Void> drain(Duration limit) {

@@ -29,8 +29,10 @@ import io.micronaut.inject.ExecutableMethod;
 import io.micronaut.inject.qualifiers.Qualifiers;
 import io.micronaut.messaging.Acknowledgement;
 import io.micronaut.messaging.exceptions.MessageListenerException;
+import io.micronaut.nats.annotation.NatsConnection;
 import io.micronaut.nats.bind.NatsBinderRegistry;
 import io.micronaut.nats.jetstream.ConsumerResolver;
+import io.micronaut.nats.jetstream.JetStreamConsumerRegistry;
 import io.micronaut.nats.jetstream.annotation.JetStreamConsumer;
 import io.micronaut.nats.jetstream.annotation.JetStreamListener;
 import io.micronaut.nats.jetstream.exception.JetStreamListenerException;
@@ -41,10 +43,15 @@ import io.micronaut.scheduling.TaskExecutors;
 import io.nats.client.BaseConsumeOptions;
 import io.nats.client.Connection;
 import io.nats.client.ConsumeOptions;
+import io.nats.client.ConsumerContext;
 import io.nats.client.JetStreamApiException;
+import io.nats.client.JetStreamManagement;
 import io.nats.client.Message;
+import io.nats.client.MessageConsumer;
 import io.nats.client.api.AckPolicy;
 import io.nats.client.api.ConsumerConfiguration;
+import io.nats.client.api.ConsumerInfo;
+import io.nats.client.api.ConsumerPauseResponse;
 import jakarta.annotation.PreDestroy;
 import jakarta.inject.Named;
 import jakarta.inject.Singleton;
@@ -52,9 +59,11 @@ import org.jspecify.annotations.Nullable;
 
 import java.io.IOException;
 import java.time.Duration;
+import java.time.ZonedDateTime;
 import java.util.Arrays;
 import java.util.List;
 import java.util.OptionalLong;
+import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionStage;
 import java.util.concurrent.CopyOnWriteArrayList;
@@ -64,7 +73,7 @@ import java.util.concurrent.ExecutorService;
 /**
  * An {@link ExecutableMethodProcessor} which consumes the JetStream consumers of the methods of
  * {@link JetStreamListener} beans annotated with {@link JetStreamConsumer}. A graceful shutdown processes the buffered
- * messages, closing closes the consumers at once.
+ * messages, closing closes the consumers at once. It is the {@link JetStreamConsumerRegistry} too.
  *
  * @author Joachim Grimm
  * @since 5.2.0
@@ -73,7 +82,7 @@ import java.util.concurrent.ExecutorService;
 @Singleton
 @Bean(preDestroy = "close")
 public class JetStreamConsumerAdvice implements ExecutableMethodProcessor<JetStreamListener>,
-    ApplicationEventListener<ShutdownEvent>, GracefulShutdownCapable, AutoCloseable {
+    ApplicationEventListener<ShutdownEvent>, GracefulShutdownCapable, JetStreamConsumerRegistry, AutoCloseable {
 
     private static final Duration MINIMUM_EXPIRES = Duration.ofMillis(BaseConsumeOptions.MIN_EXPIRES_MILLS);
 
@@ -136,6 +145,91 @@ public class JetStreamConsumerAdvice implements ExecutableMethodProcessor<JetStr
     }
 
     @Override
+    public MessageConsumer getMessageConsumer(String name) {
+        ConsumerResolver.Reference reference = locate(name);
+        return getMessageConsumer(reference.connection(), reference.stream(), reference.name());
+    }
+
+    @Override
+    public MessageConsumer getMessageConsumer(String connection, String stream, String name) {
+        return consumers.stream()
+            .filter(state -> state.consumes(connection, stream, name))
+            .findFirst()
+            .flatMap(JetStreamConsumerState::messageConsumer)
+            .orElseThrow(() -> new IllegalArgumentException("No listener method consumes the "
+                + new ConsumerResolver.Reference(connection, stream, name).describe()));
+    }
+
+    @Override
+    public ConsumerContext getConsumerContext(String name) {
+        ConsumerResolver.Reference reference = locate(name);
+        return getConsumerContext(reference.connection(), reference.stream(), reference.name());
+    }
+
+    @Override
+    public ConsumerContext getConsumerContext(String connection, String stream, String name) {
+        return consumerResolver.durableContext(new ConsumerResolver.Reference(connection, stream, name));
+    }
+
+    @Override
+    public Set<String> getConsumerNames() {
+        return getConsumerNames(NatsConnection.DEFAULT_CONNECTION);
+    }
+
+    @Override
+    public Set<String> getConsumerNames(String connection) {
+        return consumerResolver.names(connection, listening());
+    }
+
+    @Override
+    public ConsumerPauseResponse pause(String name, ZonedDateTime until) throws JetStreamApiException, IOException {
+        ConsumerResolver.Reference reference = locate(name);
+        return pause(reference.connection(), reference.stream(), reference.name(), until);
+    }
+
+    @Override
+    public ConsumerPauseResponse pause(String connection, String stream, String name, ZonedDateTime until)
+        throws JetStreamApiException, IOException {
+        return management(connection, stream, name).pauseConsumer(stream, name, until);
+    }
+
+    @Override
+    public boolean resume(String name) throws JetStreamApiException, IOException {
+        ConsumerResolver.Reference reference = locate(name);
+        return resume(reference.connection(), reference.stream(), reference.name());
+    }
+
+    @Override
+    public boolean resume(String connection, String stream, String name)
+        throws JetStreamApiException, IOException {
+        return management(connection, stream, name).resumeConsumer(stream, name);
+    }
+
+    @Override
+    public ConsumerInfo reset(String name) throws JetStreamApiException, IOException {
+        ConsumerResolver.Reference reference = locate(name);
+        return reset(reference.connection(), reference.stream(), reference.name());
+    }
+
+    @Override
+    public ConsumerInfo reset(String connection, String stream, String name)
+        throws JetStreamApiException, IOException {
+        return management(connection, stream, name).resetConsumer(stream, name);
+    }
+
+    @Override
+    public ConsumerInfo reset(String name, long sequence) throws JetStreamApiException, IOException {
+        ConsumerResolver.Reference reference = locate(name);
+        return reset(reference.connection(), reference.stream(), reference.name(), sequence);
+    }
+
+    @Override
+    public ConsumerInfo reset(String connection, String stream, String name, long sequence)
+        throws JetStreamApiException, IOException {
+        return management(connection, stream, name).resetConsumer(stream, name, sequence);
+    }
+
+    @Override
     public void onApplicationEvent(ShutdownEvent event) {
         close();
     }
@@ -145,6 +239,22 @@ public class JetStreamConsumerAdvice implements ExecutableMethodProcessor<JetStr
     public void close() {
         consumers.forEach(JetStreamConsumerState::close);
         consumers.clear();
+    }
+
+    private List<ConsumerResolver.ResolvedConsumer> listening() {
+        return consumers.stream()
+            .map(JetStreamConsumerState::consumer)
+            .toList();
+    }
+
+    private ConsumerResolver.Reference locate(String name) {
+        return consumerResolver.locate(
+            new ConsumerResolver.Reference(NatsConnection.DEFAULT_CONNECTION, null, name), listening());
+    }
+
+    private JetStreamManagement management(String connection, String stream, String name) {
+        consumerResolver.requireDurable(new ConsumerResolver.Reference(connection, stream, name));
+        return beanContext.getBean(JetStreamManagement.class, Qualifiers.byName(connection));
     }
 
     private <B> void consume(BeanDefinition<B> beanDefinition, ExecutableMethod<B, ?> method) {
@@ -201,7 +311,8 @@ public class JetStreamConsumerAdvice implements ExecutableMethodProcessor<JetStr
                           ConsumerResolver.ResolvedConsumer consumer,
                           boolean acknowledges,
                           int batchSize) {
-        if (consumers.stream().anyMatch(state -> state.consumes(consumer))) {
+        if (consumers.stream()
+            .anyMatch(state -> state.consumes(consumer.connection(), consumer.stream(), consumer.name()))) {
             throw invalid(listener, consumer, "is already consumed by another listener method");
         }
         if (batchSize < 0) {
