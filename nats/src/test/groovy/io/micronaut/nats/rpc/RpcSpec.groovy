@@ -1,12 +1,23 @@
 package io.micronaut.nats.rpc
 
 import io.micronaut.context.ApplicationContext
+import io.micronaut.core.serialize.exceptions.SerializationException
 import io.micronaut.nats.AbstractNatsTest
 import io.micronaut.nats.exception.NatsClientException
+import io.micronaut.nats.exception.NatsConnectionClosingException
+import io.micronaut.nats.exception.NatsNoRespondersException
+import io.micronaut.nats.exception.NatsRequestException
+import io.micronaut.nats.exception.NatsRequestTimeoutException
 import io.nats.client.Connection
+import io.nats.client.JetStreamStatusException
+import io.nats.client.Subscription
 import reactor.core.publisher.Mono
 
 import java.time.Duration
+import java.util.concurrent.CancellationException
+import java.util.concurrent.CompletableFuture
+import java.util.concurrent.ExecutionException
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.TimeoutException
 
 /**
@@ -43,7 +54,7 @@ class RpcSpec extends AbstractNatsTest {
         request(context)
 
         then:
-        Exception e = thrown()
+        NatsRequestTimeoutException e = thrown()
         e.cause instanceof TimeoutException
         Duration.ofNanos(System.nanoTime() - start) < Duration.ofSeconds(3)
 
@@ -64,6 +75,68 @@ class RpcSpec extends AbstractNatsTest {
 
         expect:
         context.getBean(PatientPublisher).call("hello") == "HELLO"
+
+        cleanup:
+        context.close()
+    }
+
+    void "a request without a responder fails with #cause.simpleName as the cause"() {
+        given:
+        ApplicationContext context = startContext(options)
+
+        when:
+        context.getBean(SilentPublisher).call("hello")
+
+        then:
+        NatsNoRespondersException e = thrown()
+        cause.isInstance(e.cause)
+
+        cleanup:
+        context.close()
+
+        where:
+        options                                       || cause
+        [:]                                           || CancellationException
+        ["nats.default.report-no-responders": "true"] || JetStreamStatusException
+    }
+
+    void "requests fail when the connection is closed"() {
+        given:
+        ApplicationContext context = startContext()
+        Connection connection = context.getBean(Connection)
+        Subscription silent = connection.subscribe("rpc.silent")
+        SilentPublisher publisher = context.getBean(SilentPublisher)
+        CompletableFuture<String> inFlight = CompletableFuture.supplyAsync { publisher.call("hello") }
+        assert silent.nextMessage(Duration.ofSeconds(3)) != null
+
+        when:
+        connection.close()
+        inFlight.get(3, TimeUnit.SECONDS)
+
+        then:
+        ExecutionException e = thrown()
+        e.cause instanceof NatsConnectionClosingException
+
+        when:
+        publisher.call("hello")
+
+        then:
+        thrown(NatsConnectionClosingException)
+
+        cleanup:
+        context.close()
+    }
+
+    void "a reply that cannot be deserialized is not a failure of the request"() {
+        given:
+        ApplicationContext context = startContext()
+
+        when:
+        context.getBean(NumberPublisher).call("hello")
+
+        then:
+        SerializationException e = thrown()
+        !NatsRequestException.isInstance(e)
 
         cleanup:
         context.close()

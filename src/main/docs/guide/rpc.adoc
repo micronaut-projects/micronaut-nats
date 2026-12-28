@@ -62,3 +62,25 @@ nats:
 A timeout has to be a positive duration. Without one, jnats cancels a request that is still waiting at its `request-cleanup-interval`, 5 seconds by default.
 
 For a method that returns a reactive type, the timeout error is signalled on a Reactor thread that must not be blocked: move to another scheduler, for example with `publishOn`, before doing blocking work in reaction to it.
+
+== Failures
+
+A request that gets no reply fails with a `NatsRequestException`, which is a `NatsClientException`:
+
+|===
+|Exception |When
+
+|`NatsRequestTimeoutException`
+|No reply arrived in time
+
+|`NatsNoRespondersException`
+|Nobody subscribes to the subject of the request
+
+|`NatsConnectionClosingException`
+|The connection was closed, or is being closed or drained, before a reply arrived
+
+|`NatsRequestException`
+|Any other failure to send the request or to receive the reply
+|===
+
+The exception of jnats or of Reactor is its cause, and `getMessages()` returns the request. A blocking method throws it, a reactive one signals it as its error. A reply that arrives but cannot be deserialized is not a `NatsRequestException`.

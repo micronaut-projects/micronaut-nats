@@ -53,6 +53,14 @@ interface SilentPublisher {
 
 @Requires(property = "spec.name", value = "RpcSpec")
 @NatsClient
+interface NumberPublisher {
+
+    @Subject("rpc")
+    Integer call(String data)
+}
+
+@Requires(property = "spec.name", value = "RpcSpec")
+@NatsClient
 @RequestTimeout("30s")
 interface SlowPublisher {
 
