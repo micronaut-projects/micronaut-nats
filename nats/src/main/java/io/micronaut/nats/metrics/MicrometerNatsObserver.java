@@ -28,6 +28,8 @@ import io.micronaut.nats.observation.NatsObserver;
 import jakarta.inject.Singleton;
 import org.jspecify.annotations.Nullable;
 
+import java.util.concurrent.atomic.AtomicReference;
+
 import static io.micronaut.configuration.metrics.micrometer.MeterRegistryFactory.MICRONAUT_METRICS_BINDERS;
 
 /**
@@ -52,7 +54,7 @@ final class MicrometerNatsObserver implements NatsObserver {
 
     private final BeanProvider<MeterRegistry> meterRegistryProvider;
 
-    private volatile @Nullable MeterRegistry meterRegistry;
+    private final AtomicReference<@Nullable MeterRegistry> meterRegistry = new AtomicReference<>();
 
     MicrometerNatsObserver(BeanProvider<MeterRegistry> meterRegistryProvider) {
         this.meterRegistryProvider = meterRegistryProvider;
@@ -92,10 +94,10 @@ final class MicrometerNatsObserver implements NatsObserver {
     }
 
     private MeterRegistry registry() {
-        MeterRegistry registry = meterRegistry;
+        MeterRegistry registry = meterRegistry.get();
         if (registry == null) {
             registry = meterRegistryProvider.get();
-            meterRegistry = registry;
+            meterRegistry.set(registry);
         }
         return registry;
     }

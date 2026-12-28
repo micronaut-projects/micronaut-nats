@@ -48,6 +48,7 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
 import java.util.concurrent.ScheduledFuture;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Function;
 
 import static io.micronaut.configuration.metrics.micrometer.MeterRegistryFactory.MICRONAUT_METRICS_BINDERS;
@@ -78,7 +79,7 @@ final class JetStreamConsumerMetrics implements ApplicationEventListener<Startup
     private final BeanProvider<MeterRegistry> meterRegistry;
     private final TaskScheduler scheduler;
     private final Duration interval;
-    private volatile @Nullable ScheduledFuture<?> refreshing;
+    private final AtomicReference<@Nullable ScheduledFuture<?>> refreshing = new AtomicReference<>();
 
     JetStreamConsumerMetrics(BeanContext beanContext,
                              ConsumerResolver consumerResolver,
@@ -107,7 +108,7 @@ final class JetStreamConsumerMetrics implements ApplicationEventListener<Startup
 
     @PreDestroy
     void stop() {
-        ScheduledFuture<?> scheduled = refreshing;
+        ScheduledFuture<?> scheduled = refreshing.get();
         if (scheduled != null) {
             scheduled.cancel(true);
         }
@@ -122,8 +123,8 @@ final class JetStreamConsumerMetrics implements ApplicationEventListener<Startup
         List<MonitoredConsumer> consumers = references.stream()
             .map(reference -> monitor(registry, reference))
             .toList();
-        refreshing = scheduler.scheduleWithFixedDelay(Duration.ZERO, interval,
-            () -> consumers.forEach(consumer -> consumer.refresh(this::activeConnection)));
+        refreshing.set(scheduler.scheduleWithFixedDelay(Duration.ZERO, interval,
+            () -> consumers.forEach(consumer -> consumer.refresh(this::activeConnection))));
     }
 
     private Set<ConsumerResolver.Reference> durableConsumers() {
