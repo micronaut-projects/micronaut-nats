@@ -34,6 +34,7 @@ import java.util.regex.Pattern;
  * @param failure     The unexpected error that the exception handler is given, if there is one
  * @since 5.2.0
  */
+@SuppressWarnings("java:S6218")
 record EndpointReply(byte @Nullable [] body,
                      @Nullable Integer code,
                      @Nullable String description,

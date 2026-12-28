@@ -229,6 +229,7 @@ public abstract class AbstractIntroductionAdvice {
             .orElse(NatsConnection.DEFAULT_CONNECTION);
     }
 
+    @SuppressWarnings("java:S1452")
     final NatsMessageSerDes<?> bodySerDes(Argument<?> bodyArgument) {
         return serDesRegistry.findSerdes(bodyArgument).orElseThrow(
             () -> new NatsClientException(

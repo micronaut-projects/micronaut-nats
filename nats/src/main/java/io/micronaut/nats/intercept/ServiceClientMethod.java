@@ -63,6 +63,7 @@ record ServiceClientMethod(String service,
      * @return The argument that is the body, {@code null} if there is none
      * @throws NatsClientException If an argument is neither a subject, a header nor the only body
      */
+    @SuppressWarnings("java:S1452")
     static @Nullable Argument<?> bodyArgument(ExecutableMethod<?, ?> method) {
         Argument<?>[] declared = method.getArguments();
         Argument<?>[] arguments = method.isSuspend() ? Arrays.copyOf(declared, declared.length - 1) : declared;

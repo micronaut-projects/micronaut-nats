@@ -34,6 +34,7 @@ import java.util.List;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.Executor;
+import java.util.concurrent.atomic.AtomicReference;
 
 /**
  * A NATS service with the dispatchers of its endpoints, one for each, so that a slow endpoint does not hold up the
@@ -53,7 +54,7 @@ final class RunningNatsService {
 
     private final List<DispatcherDrain> drains = new CopyOnWriteArrayList<>();
 
-    private volatile @Nullable Service service;
+    private final AtomicReference<@Nullable Service> service = new AtomicReference<>();
 
     RunningNatsService(Connection connection, Executor blockingExecutor, ListenerResults results) {
         this.connection = connection;
@@ -84,7 +85,7 @@ final class RunningNatsService {
 
     void start(ServiceBuilder builder) {
         Service built = builder.build();
-        service = built;
+        service.set(built);
         built.startService();
     }
 
@@ -106,7 +107,7 @@ final class RunningNatsService {
     }
 
     private void stopDiscovery() {
-        Service running = service;
+        Service running = service.get();
         if (running != null && connection.getStatus() != Connection.Status.CLOSED) {
             try {
                 running.stop(false);
