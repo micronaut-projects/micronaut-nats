@@ -2,18 +2,38 @@ package io.micronaut.nats.metrics
 
 import io.micrometer.core.instrument.Meter
 import io.micrometer.core.instrument.MeterRegistry
+import io.micrometer.core.instrument.Timer
 import io.micrometer.core.instrument.binder.MeterBinder
+import io.micrometer.core.instrument.config.MeterFilter
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry
 import io.micronaut.context.ApplicationContext
 import io.micronaut.context.annotation.Factory
+import io.micronaut.aop.Around
+import io.micronaut.aop.InterceptorBean
+import io.micronaut.aop.MethodInterceptor
+import io.micronaut.aop.MethodInvocationContext
 import io.micronaut.context.annotation.Requires
+import io.micronaut.nats.annotation.NatsListener
+import io.micronaut.nats.annotation.Subject
 import io.micronaut.nats.jetstream.AbstractJetstreamTest
+import io.micronaut.nats.jetstream.annotation.JetStreamConsumer
+import io.micronaut.nats.jetstream.annotation.JetStreamListener
+import io.micronaut.nats.jetstream.annotation.PushConsumer
 import io.nats.client.Connection
+import io.nats.client.JetStreamManagement
 import io.nats.client.Subscription
+import io.nats.client.api.AckPolicy
 import jakarta.inject.Singleton
 import spock.util.concurrent.PollingConditions
 
+import java.lang.annotation.Retention
+import java.lang.annotation.RetentionPolicy
+import java.nio.ByteBuffer
 import java.time.Duration
+import java.util.concurrent.CompletableFuture
+import java.util.concurrent.CompletionStage
+import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 
 class NatsMetricsSpec extends AbstractJetstreamTest {
@@ -93,6 +113,95 @@ class NatsMetricsSpec extends AbstractJetstreamTest {
         context.close()
     }
 
+    void "listener methods are timed with their outcome"() {
+        given:
+        ApplicationContext context = startContext("listeners": "core")
+        Connection connection = context.getBean(Connection)
+        MeterRegistry registry = context.getBean(MeterRegistry)
+
+        when: "a message is processed, one fails in the method and one cannot be bound"
+        [quantity(1), quantity(0), "one".bytes].each { connection.publish("metrics.core.orders", it) }
+
+        then:
+        conditions.eventually {
+            assert coreTimer(registry, "success", "none")?.count() == 1
+            assert coreTimer(registry, "failure", "IllegalStateException")?.count() == 1
+            assert coreTimer(registry, "failure", "SerializationException")?.count() == 1
+        }
+
+        cleanup:
+        context.close()
+    }
+
+    void "JetStream listener methods are timed until their stage completes"() {
+        given:
+        ApplicationContext context = startContext(
+                "listeners": "jetstream",
+                "nats.default.jetstream.streams.widgets.consumers.metrics.filter-subject": "subject.metrics")
+        Connection connection = context.getBean(Connection)
+        MeterRegistry registry = context.getBean(MeterRegistry)
+        JetStreamManagement jsm = context.getBean(JetStreamManagement)
+
+        when:
+        connection.jetStream().publish("subject.metrics", "one".bytes)
+        connection.jetStream().publish("subject.push", "one".bytes)
+
+        then:
+        conditions.eventually {
+            Timer timer = registry.find("nats.jetstream.listener.duration")
+                    .tags("connection", "default", "stream", "widgets", "consumer", "metrics",
+                            "listener", "StageListener.receive", "result", "success", "exception", "none")
+                    .timer()
+            assert timer?.count() == 1
+            assert timer.totalTime(TimeUnit.MILLISECONDS) >= 500
+            assert registry.find("nats.jetstream.listener.duration")
+                    .tags("connection", "default", "stream", "widgets", "consumer", "metricsPush",
+                            "listener", "StageListener.push", "result", "success", "exception", "none")
+                    .timer()?.count() == 1
+            assert jsm.getConsumerInfo("widgets", "metrics").numAckPending == 0
+        }
+
+        cleanup:
+        context.close()
+    }
+
+    void "failing meters do not affect the messages"() {
+        given:
+        ApplicationContext context = startContext(
+                "listeners": "jetstream",
+                "failing-meters": true,
+                "nats.default.jetstream.streams.widgets.consumers.metrics.filter-subject": "subject.metrics")
+        Connection connection = context.getBean(Connection)
+        StageListener listener = context.getBean(StageListener)
+        JetStreamManagement jsm = context.getBean(JetStreamManagement)
+
+        when:
+        connection.jetStream().publish("subject.metrics", "one".bytes)
+        connection.jetStream().publish("subject.metrics", "two".bytes)
+
+        then:
+        conditions.eventually {
+            assert listener.received == ["one", "two"]
+            assert jsm.getConsumerInfo("widgets", "metrics").delivered.consumerSequence == 2
+            assert jsm.getConsumerInfo("widgets", "metrics").numAckPending == 0
+        }
+        !context.getBean(MeterRegistry).meters.any { it.id.name == "nats.jetstream.listener.duration" }
+
+        cleanup:
+        context.close()
+    }
+
+    private static byte[] quantity(int value) {
+        return ByteBuffer.allocate(4).putInt(value).array()
+    }
+
+    private static Timer coreTimer(MeterRegistry registry, String result, String exception) {
+        return registry.find("nats.listener.duration")
+                .tags("connection", "default", "subject", "metrics.core.*", "listener", "CoreListener.receive",
+                        "result", result, "exception", exception)
+                .timer()
+    }
+
     private static double traffic(MeterRegistry registry, String meter, String direction) {
         return registry.get("nats.connection." + meter)
                 .tags("connection", "default", "direction", direction)
@@ -130,6 +239,68 @@ class NatsMetricsSpec extends AbstractJetstreamTest {
         @Singleton
         SimpleMeterRegistry simpleMeterRegistry() {
             return new SimpleMeterRegistry()
+        }
+
+        @Singleton
+        @Requires(property = "failing-meters", value = "true")
+        MeterFilter failingListenerMeters() {
+            return new MeterFilter() {
+                @Override
+                Meter.Id map(Meter.Id id) {
+                    if (id.name.endsWith("listener.duration")) {
+                        throw new IllegalStateException("broken meter")
+                    }
+                    return id
+                }
+            }
+        }
+    }
+
+    @Around
+    @Retention(RetentionPolicy.RUNTIME)
+    static @interface Proxied {
+    }
+
+    @Singleton
+    @InterceptorBean(Proxied)
+    @Requires(property = "spec.name", value = "NatsMetricsSpec")
+    static class ProxiedInterceptor implements MethodInterceptor<Object, Object> {
+
+        @Override
+        Object intercept(MethodInvocationContext<Object, Object> context) {
+            return context.proceed()
+        }
+    }
+
+    @Proxied
+    @NatsListener
+    @Requires(property = "spec.name", value = "NatsMetricsSpec")
+    @Requires(property = "listeners", value = "core")
+    static class CoreListener {
+
+        @Subject("metrics.core.*")
+        void receive(int quantity) {
+            if (quantity == 0) {
+                throw new IllegalStateException("none left")
+            }
+        }
+    }
+
+    @JetStreamListener
+    @Requires(property = "spec.name", value = "NatsMetricsSpec")
+    @Requires(property = "listeners", value = "jetstream")
+    static class StageListener {
+
+        final List<String> received = new CopyOnWriteArrayList<>()
+
+        @JetStreamConsumer("metrics")
+        CompletionStage<Void> receive(byte[] data) {
+            received.add(new String(data))
+            return CompletableFuture.runAsync({ }, CompletableFuture.delayedExecutor(500, TimeUnit.MILLISECONDS))
+        }
+
+        @PushConsumer(value = "widgets", subject = "subject.push", durable = "metricsPush", ackPolicy = AckPolicy.All)
+        void push(byte[] data) {
         }
     }
 }

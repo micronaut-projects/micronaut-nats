@@ -50,12 +50,15 @@ import io.micronaut.nats.jetstream.annotation.JetStreamListener;
 import io.micronaut.nats.jetstream.annotation.PushConsumer;
 import io.micronaut.nats.jetstream.exception.JetStreamListenerException;
 import io.micronaut.nats.jetstream.exception.JetStreamListenerExceptionHandler;
+import io.micronaut.nats.observation.NatsObservation;
+import io.micronaut.nats.observation.NatsObservers;
 import io.micronaut.runtime.ApplicationConfiguration;
 import io.nats.client.api.AckPolicy;
 import io.nats.client.api.ConsumerConfiguration;
 import io.nats.client.api.DeliverPolicy;
 import io.nats.client.api.ReplayPolicy;
 import jakarta.annotation.PreDestroy;
+import jakarta.inject.Inject;
 import jakarta.inject.Singleton;
 
 import java.io.IOException;
@@ -96,9 +99,29 @@ public class JetStreamPushConsumerAdvice
 
     private final ApplicationConfiguration applicationConfiguration;
 
+    private final NatsObservers observers;
+
     private final Map<String, List<StaticConsumerState>> consumers = new ConcurrentHashMap<>();
 
     private final AtomicInteger clientIdGenerator = new AtomicInteger(10);
+
+    /**
+     * Constructor without observers, so there are no metrics of the messages.
+     *
+     * @param beanContext              The bean context
+     * @param binderRegistry           The registry to bind arguments to the method
+     * @param exceptionHandler         The exception handler to use if the consumer isn't a handler
+     * @param applicationConfiguration The application configuration
+     * @deprecated Use
+     * {@link #JetStreamPushConsumerAdvice(BeanContext, NatsBinderRegistry, JetStreamListenerExceptionHandler,
+     * ApplicationConfiguration, NatsObservers)}
+     */
+    @Deprecated(since = "5.2.0")
+    public JetStreamPushConsumerAdvice(BeanContext beanContext, NatsBinderRegistry binderRegistry,
+            JetStreamListenerExceptionHandler exceptionHandler,
+            ApplicationConfiguration applicationConfiguration) {
+        this(beanContext, binderRegistry, exceptionHandler, applicationConfiguration, NatsObservers.NONE);
+    }
 
     /**
      * Default constructor.
@@ -107,14 +130,19 @@ public class JetStreamPushConsumerAdvice
      * @param binderRegistry           The registry to bind arguments to the method
      * @param exceptionHandler         The exception handler to use if the consumer isn't a handler
      * @param applicationConfiguration The application configuration
+     * @param observers                The observers of the messages
+     * @since 5.2.0
      */
+    @Inject
     public JetStreamPushConsumerAdvice(BeanContext beanContext, NatsBinderRegistry binderRegistry,
             JetStreamListenerExceptionHandler exceptionHandler,
-            ApplicationConfiguration applicationConfiguration) {
+            ApplicationConfiguration applicationConfiguration,
+            NatsObservers observers) {
         this.beanContext = beanContext;
         this.binderRegistry = binderRegistry;
         this.exceptionHandler = exceptionHandler;
         this.applicationConfiguration = applicationConfiguration;
+        this.observers = observers;
     }
 
     @Override
@@ -194,7 +222,14 @@ public class JetStreamPushConsumerAdvice
 
         Dispatcher ds = connection.createDispatcher();
 
+        String listenerName = NatsObservers.listenerName(beanDefinition, method);
+        String consumerName = pushConsumer.stringValue("durable")
+                                          .filter(StringUtils::isNotEmpty)
+                                          .orElse("none");
+
         MessageHandler messageHandler = msg -> {
+            NatsObservation observation =
+                observers.jetStreamListener(connectionName, streamName, consumerName, listenerName);
             CompletableFuture<Object> suspended = method.isSuspend() ? new CompletableFuture<>() : null;
             try {
                 DefaultExecutableBinder<Message> messageBinder = suspended == null
@@ -203,13 +238,19 @@ public class JetStreamPushConsumerAdvice
                 if (boundExecutable != null) {
                     results.await(boundExecutable.invoke(bean), suspended);
                 }
+                observation.complete(null);
             } catch (ListenerResults.StoppedException e) {
+                observation.complete(e);
                 handleException(new JetStreamListenerException(e.getMessage(), e, bean, msg));
                 // not swallowed, as the message would be acknowledged: it is delivered again
                 throw e;
             } catch (Exception e) {
+                observation.complete(e);
                 handleException(new JetStreamListenerException(
                         "An error occurred binding the message to the method", e, bean, msg));
+            } catch (Error e) {
+                observation.complete(e);
+                throw e;
             }
 
         };
