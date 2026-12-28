@@ -21,6 +21,7 @@ import io.micronaut.inject.ExecutableMethod;
 import io.micronaut.messaging.exceptions.MessageListenerException;
 import io.micronaut.nats.annotation.NatsConnection;
 import io.micronaut.nats.intercept.ListenerResults;
+import io.micronaut.nats.observation.NatsObservers;
 import org.jspecify.annotations.Nullable;
 
 import java.lang.annotation.Annotation;
@@ -31,7 +32,7 @@ import java.util.concurrent.CompletableFuture;
  * A listener method that watches a bucket.
  *
  * @param method     The method
- * @param name       The class and method name, for messages
+ * @param name       The class and method name, for messages and the observers
  * @param connection The connection name
  * @param bucket     The bucket name
  * @param <B>        The bean type
@@ -43,7 +44,7 @@ record BucketListenerMethod<B>(ExecutableMethod<B, ?> method, String name, Strin
     static <B> BucketListenerMethod<B> of(BeanDefinition<B> beanDefinition, ExecutableMethod<B, ?> method,
         Class<? extends Annotation> annotation) {
         BucketListenerMethod<B> listener = new BucketListenerMethod<>(method,
-            beanDefinition.getBeanType().getSimpleName() + "." + method.getMethodName(),
+            NatsObservers.listenerName(beanDefinition, method),
             method.stringValue(NatsConnection.class, "connection").orElse(NatsConnection.DEFAULT_CONNECTION),
             method.stringValue(annotation).orElse(""));
         if (listener.bucket().isEmpty()) {

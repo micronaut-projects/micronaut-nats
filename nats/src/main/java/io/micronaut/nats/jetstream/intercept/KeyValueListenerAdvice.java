@@ -30,6 +30,8 @@ import io.micronaut.nats.jetstream.annotation.KeyValueListener;
 import io.micronaut.nats.jetstream.bind.KeyValueEntryBinder;
 import io.micronaut.nats.jetstream.exception.KeyValueListenerException;
 import io.micronaut.nats.jetstream.exception.KeyValueListenerExceptionHandler;
+import io.micronaut.nats.observation.NatsObservation;
+import io.micronaut.nats.observation.NatsObservers;
 import io.micronaut.nats.serdes.NatsMessageSerDesRegistry;
 import io.micronaut.runtime.graceful.GracefulShutdownCapable;
 import io.micronaut.runtime.graceful.GracefulShutdownConfiguration;
@@ -77,6 +79,8 @@ public class KeyValueListenerAdvice
 
     private final Duration gracePeriod;
 
+    private final NatsObservers observers;
+
     private final BucketWatches<NatsKeyValueWatchSubscription> watches;
 
     /**
@@ -88,18 +92,21 @@ public class KeyValueListenerAdvice
      * @param exceptionHandler The exception handler to use if the listener isn't a handler
      * @param blockingExecutor The executor to shut the watches down with
      * @param gracePeriod      How long a graceful shutdown waits for the running methods
+     * @param observers        The observers of the entries
      */
     public KeyValueListenerAdvice(BeanContext beanContext, KeyValueFactory keyValueFactory,
         NatsMessageSerDesRegistry serDesRegistry, KeyValueListenerExceptionHandler exceptionHandler,
         @Named(TaskExecutors.BLOCKING) ExecutorService blockingExecutor,
         @Property(name = GracefulShutdownConfiguration.PREFIX + ".grace-period",
-            defaultValue = "15s") Duration gracePeriod) {
+            defaultValue = "15s") Duration gracePeriod,
+        NatsObservers observers) {
         this.beanContext = beanContext;
         this.keyValueFactory = keyValueFactory;
         this.serDesRegistry = serDesRegistry;
         this.exceptionHandler = exceptionHandler;
         this.blockingExecutor = blockingExecutor;
         this.gracePeriod = gracePeriod;
+        this.observers = observers;
         this.watches = new BucketWatches<>(beanContext);
     }
 
@@ -196,12 +203,17 @@ public class KeyValueListenerAdvice
 
     private <B> void deliver(BucketListenerMethod<B> listener, B bean, KeyValueEntryBinder binder,
         ListenerResults results, KeyValueEntry entry) {
+        NatsObservation observation =
+            observers.keyValueListener(listener.connection(), listener.bucket(), listener.name());
         try {
             listener.invoke(bean, results, binder.bind(entry));
         } catch (Throwable e) {
+            observation.complete(e);
             handleException(new KeyValueListenerException("An error occurred processing the key '" + entry.getKey()
                 + "' of the bucket '" + listener.bucket() + "' with " + listener.name(), e, bean, entry));
+            return;
         }
+        observation.complete(null);
     }
 
     private void handleException(KeyValueListenerException exception) {

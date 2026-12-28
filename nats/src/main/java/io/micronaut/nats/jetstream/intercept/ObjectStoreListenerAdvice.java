@@ -30,6 +30,8 @@ import io.micronaut.nats.jetstream.ObjectStoreListenerRegistry;
 import io.micronaut.nats.jetstream.annotation.ObjectStoreListener;
 import io.micronaut.nats.jetstream.exception.ObjectStoreListenerException;
 import io.micronaut.nats.jetstream.exception.ObjectStoreListenerExceptionHandler;
+import io.micronaut.nats.observation.NatsObservation;
+import io.micronaut.nats.observation.NatsObservers;
 import io.micronaut.runtime.graceful.GracefulShutdownCapable;
 import io.micronaut.runtime.graceful.GracefulShutdownConfiguration;
 import io.micronaut.scheduling.TaskExecutors;
@@ -73,6 +75,8 @@ public class ObjectStoreListenerAdvice
 
     private final Duration gracePeriod;
 
+    private final NatsObservers observers;
+
     private final BucketWatches<NatsObjectStoreWatchSubscription> watches;
 
     /**
@@ -83,17 +87,20 @@ public class ObjectStoreListenerAdvice
      * @param exceptionHandler   The exception handler to use if the listener isn't a handler
      * @param blockingExecutor   The executor to shut the watches down with
      * @param gracePeriod        How long a graceful shutdown waits for the running methods
+     * @param observers          The observers of the objects
      */
     public ObjectStoreListenerAdvice(BeanContext beanContext, ObjectStoreFactory objectStoreFactory,
         ObjectStoreListenerExceptionHandler exceptionHandler,
         @Named(TaskExecutors.BLOCKING) ExecutorService blockingExecutor,
         @Property(name = GracefulShutdownConfiguration.PREFIX + ".grace-period",
-            defaultValue = "15s") Duration gracePeriod) {
+            defaultValue = "15s") Duration gracePeriod,
+        NatsObservers observers) {
         this.beanContext = beanContext;
         this.objectStoreFactory = objectStoreFactory;
         this.exceptionHandler = exceptionHandler;
         this.blockingExecutor = blockingExecutor;
         this.gracePeriod = gracePeriod;
+        this.observers = observers;
         this.watches = new BucketWatches<>(beanContext);
     }
 
@@ -177,13 +184,18 @@ public class ObjectStoreListenerAdvice
 
     private <B> void deliver(BucketListenerMethod<B> listener, B bean, ListenerResults results,
         ObjectInfo objectInfo) {
+        NatsObservation observation =
+            observers.objectStoreListener(listener.connection(), listener.bucket(), listener.name());
         try {
             listener.invoke(bean, results, objectInfo);
         } catch (Throwable e) {
+            observation.complete(e);
             handleException(new ObjectStoreListenerException("An error occurred processing the object '"
                 + objectInfo.getObjectName() + "' of the bucket '" + listener.bucket() + "' with " + listener.name(),
                 e, bean, objectInfo));
+            return;
         }
+        observation.complete(null);
     }
 
     private void handleException(ObjectStoreListenerException exception) {

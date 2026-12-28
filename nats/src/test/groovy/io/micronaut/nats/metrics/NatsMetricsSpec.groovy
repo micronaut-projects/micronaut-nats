@@ -25,6 +25,8 @@ import io.micronaut.nats.jetstream.JetStreamConsumerRegistry
 import io.micronaut.nats.jetstream.annotation.JetStreamClient
 import io.micronaut.nats.jetstream.annotation.JetStreamConsumer
 import io.micronaut.nats.jetstream.annotation.JetStreamListener
+import io.micronaut.nats.jetstream.annotation.KeyValueListener
+import io.micronaut.nats.jetstream.annotation.ObjectStoreListener
 import io.micronaut.nats.jetstream.annotation.PushConsumer
 import io.micronaut.nats.service.NatsServiceErrorException
 import io.micronaut.nats.service.NatsServiceException
@@ -33,10 +35,12 @@ import io.micronaut.nats.service.annotation.NatsService
 import io.micronaut.nats.service.annotation.NatsServiceClient
 import io.nats.client.Connection
 import io.nats.client.JetStreamManagement
+import io.nats.client.KeyValue
 import io.nats.client.Nats
 import io.nats.client.Subscription
 import io.nats.client.api.AckPolicy
 import io.nats.client.api.ConsumerConfiguration
+import io.nats.client.api.ObjectInfo
 import io.nats.client.api.PublishAck
 import io.nats.client.api.StorageType
 import io.nats.client.api.StreamConfiguration
@@ -232,6 +236,31 @@ class NatsMetricsSpec extends AbstractJetstreamTest {
             assert jsm.getConsumerInfo("widgets", "metrics").numAckPending == 0
         }
         !context.getBean(MeterRegistry).meters.any { it.id.name == "nats.jetstream.listener.duration" }
+
+        cleanup:
+        context.close()
+    }
+
+    void "the entries of the bucket listener methods are timed with their outcome"() {
+        given:
+        ApplicationContext context = startContext("listeners": "buckets")
+        MeterRegistry registry = context.getBean(MeterRegistry)
+        KeyValue keyValue = context.getBean(Connection).keyValue("examplebucket")
+
+        when: "an entry is processed, one fails after its stage and a delete is not passed to the method"
+        keyValue.put("timed", "one")
+        keyValue.put("timed", "fail")
+        keyValue.delete("timed")
+        context.getBean(Connection).objectStore("examplestore").put("timed", "one".bytes)
+
+        then:
+        conditions.eventually {
+            assert bucketTimer(registry, "keyvalue", "examplebucket", "onValue", "success", "none")?.count() == 1
+            assert bucketTimer(registry, "keyvalue", "examplebucket", "onValue", "failure",
+                    "IllegalStateException")?.count() == 1
+            assert bucketTimer(registry, "objectstore", "examplestore", "onObject", "success", "none")?.count() == 1
+        }
+        registry.find("nats.jetstream.keyvalue.listener.duration").timers()*.count().sum() == 2
 
         cleanup:
         context.close()
@@ -458,6 +487,14 @@ class NatsMetricsSpec extends AbstractJetstreamTest {
                 .timer()
     }
 
+    private static Timer bucketTimer(MeterRegistry registry, String store, String bucket, String method,
+                                     String result, String exception) {
+        return registry.find("nats.jetstream." + store + ".listener.duration")
+                .tags("connection", "default", "bucket", bucket, "listener", "BucketListener." + method,
+                        "result", result, "exception", exception)
+                .timer()
+    }
+
     private static Timer clientTimer(MeterRegistry registry, String timer, String method, String result,
                                      String exception) {
         return registry.find(timer)
@@ -551,6 +588,23 @@ class NatsMetricsSpec extends AbstractJetstreamTest {
                     return id
                 }
             }
+        }
+    }
+
+    @Singleton
+    @Requires(property = "spec.name", value = "NatsMetricsSpec")
+    @Requires(property = "listeners", value = "buckets")
+    static class BucketListener {
+
+        @KeyValueListener("examplebucket")
+        CompletionStage<Void> onValue(String value) {
+            return value == "fail"
+                    ? CompletableFuture.failedFuture(new IllegalStateException("failed stage"))
+                    : CompletableFuture.completedFuture(null)
+        }
+
+        @ObjectStoreListener("examplestore")
+        void onObject(ObjectInfo info) {
         }
     }
 

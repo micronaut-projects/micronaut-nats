@@ -19,7 +19,8 @@ import io.micronaut.core.annotation.Internal;
 
 /**
  * Observes the messages of the listener methods, the publishes and requests of the NATS clients, the publishes of the
- * JetStream clients, the requests of the service endpoints and the calls of the service clients.
+ * JetStream clients, the requests of the service endpoints, the calls of the service clients and the entries of the
+ * bucket listener methods.
  *
  * @author Joachim Grimm
  * @since 5.2.0
@@ -80,4 +81,20 @@ public interface NatsObserver {
      * @return The observation of a request which a {@code @NatsServiceClient} method is about to send
      */
     NatsObservation serviceClient(String connection, String service, String endpoint);
+
+    /**
+     * @param connection The name of the connection
+     * @param bucket     The name of the bucket
+     * @param listener   The listener method
+     * @return The observation of an entry which a {@code @KeyValueListener} method is about to process
+     */
+    NatsObservation keyValueListener(String connection, String bucket, String listener);
+
+    /**
+     * @param connection The name of the connection
+     * @param bucket     The name of the bucket
+     * @param listener   The listener method
+     * @return The observation of an object which an {@code @ObjectStoreListener} method is about to process
+     */
+    NatsObservation objectStoreListener(String connection, String bucket, String listener);
 }
