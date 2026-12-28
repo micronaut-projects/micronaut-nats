@@ -27,6 +27,7 @@ import io.micronaut.nats.jetstream.annotation.JetStreamListener
 import io.micronaut.nats.jetstream.bind.NatsAcknowledgement
 import io.micronaut.nats.jetstream.exception.JetStreamListenerException
 import io.micronaut.nats.jetstream.exception.JetStreamListenerExceptionHandler
+import io.micronaut.runtime.graceful.GracefulShutdownManager
 import io.nats.client.Connection
 import io.nats.client.JetStream
 import io.nats.client.JetStreamManagement
@@ -143,6 +144,29 @@ class JetStreamConsumerSpec extends AbstractJetstreamTest {
         shutdown < Duration.ofSeconds(10)
         consumerInfo("slow").numAckPending == 0
         consumerInfo("slow").ackFloor.consumerSequence == 10
+    }
+
+    void "a graceful shutdown without a grace period stops consuming at once"() {
+        given:
+        ApplicationContext context = startContext(
+                "consumer": "controlled",
+                "micronaut.lifecycle.graceful-shutdown.grace-period": "0s",
+                (CONSUMERS + ".controlled.filter-subject"): "subject.controlled")
+        ControlledListener listener = context.getBean(ControlledListener)
+        JetStream jetStream = context.getBean(JetStream)
+        jetStream.publish("subject.controlled", "one".bytes)
+        conditions.eventually { assert listener.received == ["one"] }
+
+        when:
+        context.getBean(GracefulShutdownManager).shutdownGracefully().toCompletableFuture().get(5, TimeUnit.SECONDS)
+        jetStream.publish("subject.controlled", "two".bytes)
+        sleep 1000
+
+        then:
+        listener.received == ["one"]
+
+        cleanup:
+        context.close()
     }
 
     void "the registry pauses, resumes and resets the consumer of a listener method"() {

@@ -93,9 +93,9 @@ final class JetStreamConsumerState {
         if (draining.compareAndSet(false, true)) {
             if (connection.getStatus() == Connection.Status.CONNECTED && limit.isPositive() && dispatcher.isActive()) {
                 drainLimit = limit;
-                submit(blockingExecutor, () -> drainQueue(limit), this::completeDrain);
+                submit(blockingExecutor, () -> drainQueue(limit), this::closeWithoutDraining);
             } else {
-                completeDrain();
+                closeWithoutDraining();
             }
         }
         return drained;
@@ -145,8 +145,8 @@ final class JetStreamConsumerState {
             }
             dispatcher.drain(limit).whenComplete((result, error) -> onQueueDrained(error));
         } catch (InterruptedException e) {
-            Thread.currentThread().interrupt();
             failDrain(e);
+            Thread.currentThread().interrupt();
         } catch (RuntimeException e) {
             failDrain(e);
         }
@@ -186,6 +186,11 @@ final class JetStreamConsumerState {
 
     private void failDrain(Exception e) {
         LOG.warn("Failed to drain the {}", consumer.describe(), e);
+        closeWithoutDraining();
+    }
+
+    private void closeWithoutDraining() {
+        close();
         completeDrain();
     }
 
