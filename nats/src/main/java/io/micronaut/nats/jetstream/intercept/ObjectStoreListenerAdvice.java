@@ -18,6 +18,8 @@ package io.micronaut.nats.jetstream.intercept;
 import io.micronaut.context.BeanContext;
 import io.micronaut.context.annotation.Bean;
 import io.micronaut.context.annotation.Property;
+import io.micronaut.context.event.ApplicationEventListener;
+import io.micronaut.context.event.ShutdownEvent;
 import io.micronaut.context.processor.ExecutableMethodProcessor;
 import io.micronaut.core.annotation.Internal;
 import io.micronaut.core.type.Argument;
@@ -62,8 +64,8 @@ import java.util.concurrent.ExecutorService;
 @Singleton
 @Bean(preDestroy = "close")
 public class ObjectStoreListenerAdvice
-    implements ExecutableMethodProcessor<ObjectStoreListener>, ObjectStoreListenerRegistry, GracefulShutdownCapable,
-    AutoCloseable {
+    implements ExecutableMethodProcessor<ObjectStoreListener>, ObjectStoreListenerRegistry,
+    ApplicationEventListener<ShutdownEvent>, GracefulShutdownCapable, AutoCloseable {
 
     private final BeanContext beanContext;
 
@@ -142,6 +144,11 @@ public class ObjectStoreListenerAdvice
     @Override
     public OptionalLong reportActiveTasks() {
         return OptionalLong.of(watches.activeTasks());
+    }
+
+    @Override
+    public void onApplicationEvent(ShutdownEvent event) {
+        close();
     }
 
     @Override

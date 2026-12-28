@@ -29,8 +29,9 @@ import static java.lang.annotation.RetentionPolicy.RUNTIME;
 
 /**
  * Method level annotation to watch the entries of a key value bucket. The method is called for every entry the watch
- * delivers, one at a time. A returned {@code CompletionStage} or reactive type, and the result of a Kotlin
- * {@code suspend} function, are waited for before the next entry.
+ * delivers. Unless {@code use-dispatcher-with-executor} is enabled on the connection, it is called for one entry at a
+ * time, and a returned {@code CompletionStage} or reactive type, and the result of a Kotlin {@code suspend} function,
+ * are waited for before the next entry.
  *
  * @author Joachim Grimm
  * @since 5.2.0

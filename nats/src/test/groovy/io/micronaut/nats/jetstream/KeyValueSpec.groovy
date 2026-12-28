@@ -2,6 +2,9 @@ package io.micronaut.nats.jetstream
 
 import io.micronaut.context.ApplicationContext
 import io.micronaut.context.annotation.Requires
+import io.micronaut.context.event.ApplicationEventListener
+import io.micronaut.context.event.ShutdownEvent
+import io.micronaut.core.order.Ordered
 import io.micronaut.inject.qualifiers.Qualifiers
 import io.micronaut.messaging.annotation.MessageBody
 import io.micronaut.nats.annotation.NatsConnection
@@ -33,6 +36,7 @@ import spock.util.concurrent.PollingConditions
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.CompletionStage
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 
 class KeyValueSpec extends AbstractJetstreamTest {
@@ -270,6 +274,28 @@ class KeyValueSpec extends AbstractJetstreamTest {
         context.close()
     }
 
+    void "closing the context stops the watches before the listeners are destroyed"() {
+        given:
+        ApplicationContext context = startContext([listener: "blocking"])
+        KeyValue kv = context.getBean(KeyValueHolder).keyValueBucket
+        BlockingListener listener = context.getBean(BlockingListener)
+
+        when:
+        ["a", "b"].each { kv.put(it, it) }
+
+        then:
+        new PollingConditions(timeout: 5).eventually {
+            listener.values == ["a"]
+        }
+
+        when: "the other entry reached the client, and the running one is released during the shutdown"
+        sleep 500
+        context.close()
+
+        then:
+        listener.values == ["a"]
+    }
+
     @Unroll
     void "startup fails for a listener with #problem"() {
         when:
@@ -351,6 +377,43 @@ class KeyValueSpec extends AbstractJetstreamTest {
         @Override
         void handle(KeyValueListenerException exception) {
             errors.add(exception.cause)
+        }
+    }
+
+    @Requires(property = 'spec.name', value = 'KeyValueSpec')
+    @Requires(property = 'listener', value = 'blocking')
+    @Singleton
+    static class BlockingListener {
+        final List<String> values = new CopyOnWriteArrayList<>()
+        final CountDownLatch release = new CountDownLatch(1)
+
+        @KeyValueListener('examplebucket')
+        void onValue(String value) {
+            values << value
+            release.await(30, TimeUnit.SECONDS)
+        }
+    }
+
+    @Requires(property = 'spec.name', value = 'KeyValueSpec')
+    @Requires(property = 'listener', value = 'blocking')
+    @Singleton
+    static class ReleaseOnShutdown implements ApplicationEventListener<ShutdownEvent>, Ordered {
+
+        private final BlockingListener listener
+
+        ReleaseOnShutdown(BlockingListener listener) {
+            this.listener = listener
+        }
+
+        @Override
+        void onApplicationEvent(ShutdownEvent event) {
+            listener.release.countDown()
+            sleep 1000
+        }
+
+        @Override
+        int getOrder() {
+            return Ordered.LOWEST_PRECEDENCE
         }
     }
 
