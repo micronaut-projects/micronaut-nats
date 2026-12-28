@@ -17,6 +17,7 @@ package io.micronaut.nats.jetstream.intercept;
 
 import io.micronaut.context.BeanContext;
 import io.micronaut.context.annotation.Bean;
+import io.micronaut.context.annotation.Property;
 import io.micronaut.context.processor.ExecutableMethodProcessor;
 import io.micronaut.core.annotation.Internal;
 import io.micronaut.inject.BeanDefinition;
@@ -30,20 +31,29 @@ import io.micronaut.nats.jetstream.bind.KeyValueEntryBinder;
 import io.micronaut.nats.jetstream.exception.KeyValueListenerException;
 import io.micronaut.nats.jetstream.exception.KeyValueListenerExceptionHandler;
 import io.micronaut.nats.serdes.NatsMessageSerDesRegistry;
+import io.micronaut.runtime.graceful.GracefulShutdownCapable;
+import io.micronaut.runtime.graceful.GracefulShutdownConfiguration;
+import io.micronaut.scheduling.TaskExecutors;
 import io.nats.client.KeyValue;
 import io.nats.client.api.KeyValueEntry;
 import io.nats.client.api.KeyValueWatchOption;
 import io.nats.client.api.KeyValueWatcher;
 import io.nats.client.impl.NatsKeyValueWatchSubscription;
+import jakarta.inject.Named;
 import jakarta.inject.Singleton;
 
+import java.time.Duration;
 import java.util.Arrays;
 import java.util.List;
+import java.util.OptionalLong;
 import java.util.Set;
+import java.util.concurrent.CompletionStage;
+import java.util.concurrent.ExecutorService;
 
 /**
  * An {@link ExecutableMethodProcessor} that watches a key value bucket for every method annotated with
- * {@link KeyValueListener}.
+ * {@link KeyValueListener}. A graceful shutdown lets the running methods finish and skips the other entries, closing
+ * closes the watches at once.
  *
  * @author Joachim Grimm
  * @since 5.2.0
@@ -52,7 +62,8 @@ import java.util.Set;
 @Singleton
 @Bean(preDestroy = "close")
 public class KeyValueListenerAdvice
-    implements ExecutableMethodProcessor<KeyValueListener>, KeyValueListenerRegistry, AutoCloseable {
+    implements ExecutableMethodProcessor<KeyValueListener>, KeyValueListenerRegistry, GracefulShutdownCapable,
+    AutoCloseable {
 
     private final BeanContext beanContext;
 
@@ -61,6 +72,10 @@ public class KeyValueListenerAdvice
     private final NatsMessageSerDesRegistry serDesRegistry;
 
     private final KeyValueListenerExceptionHandler exceptionHandler;
+
+    private final ExecutorService blockingExecutor;
+
+    private final Duration gracePeriod;
 
     private final BucketWatches<NatsKeyValueWatchSubscription> watches;
 
@@ -71,13 +86,20 @@ public class KeyValueListenerAdvice
      * @param keyValueFactory  The factory of the buckets
      * @param serDesRegistry   The serializers that read the values
      * @param exceptionHandler The exception handler to use if the listener isn't a handler
+     * @param blockingExecutor The executor to shut the watches down with
+     * @param gracePeriod      How long a graceful shutdown waits for the running methods
      */
     public KeyValueListenerAdvice(BeanContext beanContext, KeyValueFactory keyValueFactory,
-        NatsMessageSerDesRegistry serDesRegistry, KeyValueListenerExceptionHandler exceptionHandler) {
+        NatsMessageSerDesRegistry serDesRegistry, KeyValueListenerExceptionHandler exceptionHandler,
+        @Named(TaskExecutors.BLOCKING) ExecutorService blockingExecutor,
+        @Property(name = GracefulShutdownConfiguration.PREFIX + ".grace-period",
+            defaultValue = "15s") Duration gracePeriod) {
         this.beanContext = beanContext;
         this.keyValueFactory = keyValueFactory;
         this.serDesRegistry = serDesRegistry;
         this.exceptionHandler = exceptionHandler;
+        this.blockingExecutor = blockingExecutor;
+        this.gracePeriod = gracePeriod;
         this.watches = new BucketWatches<>(beanContext);
     }
 
@@ -109,6 +131,16 @@ public class KeyValueListenerAdvice
     @Override
     public List<NatsKeyValueWatchSubscription> getSubscriptions(String connectionName, String bucket) {
         return watches.subscriptions(connectionName, bucket);
+    }
+
+    @Override
+    public CompletionStage<?> shutdownGracefully() {
+        return watches.drain(gracePeriod, blockingExecutor);
+    }
+
+    @Override
+    public OptionalLong reportActiveTasks() {
+        return OptionalLong.of(watches.activeTasks());
     }
 
     @Override
@@ -147,12 +179,12 @@ public class KeyValueListenerAdvice
     }
 
     private <B> KeyValueWatcher watcher(BucketListenerMethod<B> listener, B bean, KeyValueEntryBinder binder) {
-        ListenerResults results = watches.results();
+        WatchDeliveries deliveries = watches.deliveries();
         return new KeyValueWatcher() {
             @Override
             public void watch(KeyValueEntry entry) {
                 if (binder.accepts(entry)) {
-                    deliver(listener, bean, binder, results, entry);
+                    deliveries.deliver(results -> deliver(listener, bean, binder, results, entry));
                 }
             }
 

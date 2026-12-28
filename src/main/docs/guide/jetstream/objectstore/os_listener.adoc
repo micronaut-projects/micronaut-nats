@@ -43,9 +43,11 @@ WARNING: A failed entry is not redelivered, watches have no acknowledgement.
 
 *Threads and shutdown*
 
-Each method is called on the thread of its watch, one object at a time and in order. A returned `CompletionStage` or reactive type, such as a `Mono`, and the result of a Kotlin `suspend` function are waited for before the next object, as described for <<consumerMethods, Asynchronous Methods>>. With `use-dispatcher-with-executor` enabled on the connection, the calls run on an executor instead, and objects of one method can be processed concurrently.
+Each listener method holds one thread of the `consumer` executor, see <<consumerThreads, Threads>>. It is called on the thread of its watch, one object at a time and in order. A returned `CompletionStage` or reactive type, such as a `Mono`, and the result of a Kotlin `suspend` function are waited for before the next object, as described for <<consumerMethods, Asynchronous Methods>>. With `use-dispatcher-with-executor` enabled on the connection, the calls run on an executor instead, and objects of one method can be processed concurrently.
 
-The watches end when the application stops. A listener that is still waiting for a result stops waiting, and the exception handler receives an `InterruptedException`. The subscription to a reactive type is cancelled, a `CompletionStage` and a `suspend` function are not.
+By default the watches are closed at once when the application shuts down. A running method is interrupted, unless `use-dispatcher-with-executor` is enabled. A listener that is still waiting for a result stops waiting, and the exception handler receives an `InterruptedException`. The subscription to a reactive type is cancelled, a `CompletionStage` and a `suspend` function are not.
+
+With the graceful shutdown of Micronaut enabled, see <<consumerMethods, Graceful shutdown>>, the methods receive no new objects, and the running ones are waited for during the `grace-period`, `15s` by default, after which the watches are closed as above. The objects which the client has buffered are not processed: the watch API of the client gives no way to drain them, so they are dropped. After a restart the watch delivers the latest information of every object again, but with `UPDATES_ONLY` the dropped changes are lost.
 
 With `UPDATES_ONLY`, changes made while the application is down are missed. The same applies to a connection loss of more than about 15 seconds if the listener has not received any entry since it started. Once it has received one, it continues after the last entry.
 

@@ -17,6 +17,7 @@ package io.micronaut.nats.jetstream.intercept;
 
 import io.micronaut.context.BeanContext;
 import io.micronaut.context.annotation.Bean;
+import io.micronaut.context.annotation.Property;
 import io.micronaut.context.processor.ExecutableMethodProcessor;
 import io.micronaut.core.annotation.Internal;
 import io.micronaut.core.type.Argument;
@@ -29,19 +30,28 @@ import io.micronaut.nats.jetstream.ObjectStoreListenerRegistry;
 import io.micronaut.nats.jetstream.annotation.ObjectStoreListener;
 import io.micronaut.nats.jetstream.exception.ObjectStoreListenerException;
 import io.micronaut.nats.jetstream.exception.ObjectStoreListenerExceptionHandler;
+import io.micronaut.runtime.graceful.GracefulShutdownCapable;
+import io.micronaut.runtime.graceful.GracefulShutdownConfiguration;
+import io.micronaut.scheduling.TaskExecutors;
 import io.nats.client.api.ObjectInfo;
 import io.nats.client.api.ObjectStoreWatchOption;
 import io.nats.client.api.ObjectStoreWatcher;
 import io.nats.client.impl.NatsObjectStoreWatchSubscription;
+import jakarta.inject.Named;
 import jakarta.inject.Singleton;
 
+import java.time.Duration;
 import java.util.Arrays;
 import java.util.List;
+import java.util.OptionalLong;
 import java.util.Set;
+import java.util.concurrent.CompletionStage;
+import java.util.concurrent.ExecutorService;
 
 /**
  * An {@link ExecutableMethodProcessor} that watches an object store for every method annotated with
- * {@link ObjectStoreListener}.
+ * {@link ObjectStoreListener}. A graceful shutdown lets the running methods finish and skips the other entries, closing
+ * closes the watches at once.
  *
  * @author Joachim Grimm
  * @since 5.2.0
@@ -50,13 +60,18 @@ import java.util.Set;
 @Singleton
 @Bean(preDestroy = "close")
 public class ObjectStoreListenerAdvice
-    implements ExecutableMethodProcessor<ObjectStoreListener>, ObjectStoreListenerRegistry, AutoCloseable {
+    implements ExecutableMethodProcessor<ObjectStoreListener>, ObjectStoreListenerRegistry, GracefulShutdownCapable,
+    AutoCloseable {
 
     private final BeanContext beanContext;
 
     private final ObjectStoreFactory objectStoreFactory;
 
     private final ObjectStoreListenerExceptionHandler exceptionHandler;
+
+    private final ExecutorService blockingExecutor;
+
+    private final Duration gracePeriod;
 
     private final BucketWatches<NatsObjectStoreWatchSubscription> watches;
 
@@ -66,12 +81,19 @@ public class ObjectStoreListenerAdvice
      * @param beanContext        The bean context
      * @param objectStoreFactory The factory of the buckets
      * @param exceptionHandler   The exception handler to use if the listener isn't a handler
+     * @param blockingExecutor   The executor to shut the watches down with
+     * @param gracePeriod        How long a graceful shutdown waits for the running methods
      */
     public ObjectStoreListenerAdvice(BeanContext beanContext, ObjectStoreFactory objectStoreFactory,
-        ObjectStoreListenerExceptionHandler exceptionHandler) {
+        ObjectStoreListenerExceptionHandler exceptionHandler,
+        @Named(TaskExecutors.BLOCKING) ExecutorService blockingExecutor,
+        @Property(name = GracefulShutdownConfiguration.PREFIX + ".grace-period",
+            defaultValue = "15s") Duration gracePeriod) {
         this.beanContext = beanContext;
         this.objectStoreFactory = objectStoreFactory;
         this.exceptionHandler = exceptionHandler;
+        this.blockingExecutor = blockingExecutor;
+        this.gracePeriod = gracePeriod;
         this.watches = new BucketWatches<>(beanContext);
     }
 
@@ -106,6 +128,16 @@ public class ObjectStoreListenerAdvice
     }
 
     @Override
+    public CompletionStage<?> shutdownGracefully() {
+        return watches.drain(gracePeriod, blockingExecutor);
+    }
+
+    @Override
+    public OptionalLong reportActiveTasks() {
+        return OptionalLong.of(watches.activeTasks());
+    }
+
+    @Override
     public void close() {
         watches.close();
     }
@@ -130,11 +162,11 @@ public class ObjectStoreListenerAdvice
     }
 
     private <B> ObjectStoreWatcher watcher(BucketListenerMethod<B> listener, B bean) {
-        ListenerResults results = watches.results();
+        WatchDeliveries deliveries = watches.deliveries();
         return new ObjectStoreWatcher() {
             @Override
             public void watch(ObjectInfo objectInfo) {
-                deliver(listener, bean, results, objectInfo);
+                deliveries.deliver(results -> deliver(listener, bean, results, objectInfo));
             }
 
             @Override

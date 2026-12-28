@@ -11,6 +11,7 @@ import io.micronaut.nats.jetstream.annotation.KeyValueStore
 import io.micronaut.nats.jetstream.annotation.Revision
 import io.micronaut.nats.jetstream.exception.KeyValueListenerException
 import io.micronaut.nats.jetstream.exception.KeyValueListenerExceptionHandler
+import io.micronaut.runtime.graceful.GracefulShutdownManager
 import io.nats.client.JetStreamApiException
 import io.nats.client.JetStreamManagement
 import io.nats.client.KeyValue
@@ -24,6 +25,8 @@ import io.nats.client.api.KeyValueWatchOption
 import jakarta.inject.Inject
 import jakarta.inject.Singleton
 import org.jspecify.annotations.Nullable
+import reactor.core.publisher.Mono
+import reactor.core.publisher.Sinks
 import spock.lang.Unroll
 import spock.util.concurrent.PollingConditions
 
@@ -233,6 +236,40 @@ class KeyValueSpec extends AbstractJetstreamTest {
         context.close()
     }
 
+    void "a graceful shutdown finishes the running Mono entry and skips the buffered ones"() {
+        given:
+        ApplicationContext context = startContext([listener: "shutdown"])
+        KeyValue kv = context.getBean(KeyValueHolder).keyValueBucket
+        ShutdownListener listener = context.getBean(ShutdownListener)
+
+        when:
+        ["a", "b", "c"].each { kv.put(it, it) }
+
+        then:
+        new PollingConditions(timeout: 5).eventually {
+            listener.events == ["a started"]
+        }
+
+        when: "the other entries reached the client before the shutdown begins"
+        sleep 500
+        def shutdown = context.getBean(GracefulShutdownManager).shutdownGracefully().toCompletableFuture()
+        sleep 500
+
+        then:
+        !shutdown.done
+
+        when:
+        listener.release.tryEmitEmpty()
+        shutdown.get(5, TimeUnit.SECONDS)
+
+        then:
+        listener.events == ["a started", "a finished"]
+        listener.errors.empty
+
+        cleanup:
+        context.close()
+    }
+
     @Unroll
     void "startup fails for a listener with #problem"() {
         when:
@@ -294,6 +331,26 @@ class KeyValueSpec extends AbstractJetstreamTest {
         @Override
         void handle(KeyValueListenerException exception) {
             errors.add([exception.entry.key, exception.cause.message])
+        }
+    }
+
+    @Requires(property = 'spec.name', value = 'KeyValueSpec')
+    @Requires(property = 'listener', value = 'shutdown')
+    @Singleton
+    static class ShutdownListener implements KeyValueListenerExceptionHandler {
+        List<String> events = new CopyOnWriteArrayList<>()
+        List<Throwable> errors = new CopyOnWriteArrayList<>()
+        Sinks.Empty<Void> release = Sinks.empty()
+
+        @KeyValueListener('examplebucket')
+        Mono<Void> onValue(String value) {
+            events.add("$value started".toString())
+            release.asMono().doOnSuccess { events.add("$value finished".toString()) }
+        }
+
+        @Override
+        void handle(KeyValueListenerException exception) {
+            errors.add(exception.cause)
         }
     }
 

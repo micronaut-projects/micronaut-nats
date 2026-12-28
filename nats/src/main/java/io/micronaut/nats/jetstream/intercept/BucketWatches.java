@@ -19,7 +19,6 @@ import io.micronaut.context.BeanContext;
 import io.micronaut.inject.qualifiers.Qualifiers;
 import io.micronaut.messaging.exceptions.MessageListenerException;
 import io.micronaut.nats.connect.NatsConnectionFactoryConfig;
-import io.micronaut.nats.intercept.ListenerResults;
 import io.nats.client.Connection;
 import io.nats.client.JetStreamApiException;
 import io.nats.client.impl.NatsWatchSubscription;
@@ -27,9 +26,14 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.io.IOException;
+import java.time.Duration;
 import java.util.List;
 import java.util.Set;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.Executor;
+import java.util.concurrent.RejectedExecutionException;
+import java.util.concurrent.TimeUnit;
 import java.util.stream.Collectors;
 
 /**
@@ -47,11 +51,11 @@ final class BucketWatches<S extends NatsWatchSubscription<?>> {
 
     private final List<Watch<S>> watches = new CopyOnWriteArrayList<>();
 
-    private volatile ListenerResults results;
+    private volatile WatchDeliveries deliveries;
 
     BucketWatches(BeanContext beanContext) {
         this.beanContext = beanContext;
-        this.results = new ListenerResults(beanContext.getConversionService());
+        this.deliveries = new WatchDeliveries(beanContext.getConversionService());
     }
 
     void start(BucketListenerMethod<?> method, WatchCall<S> call) {
@@ -73,8 +77,16 @@ final class BucketWatches<S extends NatsWatchSubscription<?>> {
         }
     }
 
-    ListenerResults results() {
-        return results;
+    WatchDeliveries deliveries() {
+        return deliveries;
+    }
+
+    /**
+     * @return The number of entries which the methods handle at the moment. The entries which jnats has buffered are
+     * not counted, as they cannot be seen.
+     */
+    long activeTasks() {
+        return deliveries.running();
     }
 
     Set<String> buckets(String connectionName) {
@@ -96,20 +108,67 @@ final class BucketWatches<S extends NatsWatchSubscription<?>> {
         return subscriptions;
     }
 
-    void close() {
-        for (Watch<S> watch : watches) {
-            try {
-                if (watch.connection().getStatus() != Connection.Status.CLOSED) {
-                    watch.subscription().unsubscribe();
-                }
-            } catch (RuntimeException e) {
-                LOG.warn("Could not stop watching the bucket '{}' on connection '{}'", watch.bucket(),
-                    watch.connectionName(), e);
-            }
+    /**
+     * Skips the entries which are not delivered yet, and closes the watches once the running ones are done, at the
+     * latest after the limit, at once if the limit is not positive. Watches which are started after a {@link #close()}
+     * in the meantime stay open.
+     *
+     * @param limit    How long the running entries are waited for
+     * @param executor The executor to close the watches with
+     * @return Completes once the watches are closed
+     */
+    CompletableFuture<Void> drain(Duration limit, Executor executor) {
+        WatchDeliveries draining = deliveries;
+        List<Watch<S>> started = List.copyOf(watches);
+        draining.stop();
+        if (!limit.isPositive()) {
+            close(started, draining);
+            return CompletableFuture.completedFuture(null);
         }
-        watches.clear();
-        results.close();
-        results = new ListenerResults(beanContext.getConversionService());
+        CompletableFuture<Void> drained = new CompletableFuture<>();
+        Runnable closeDrained = () -> {
+            close(started, draining);
+            drained.complete(null);
+        };
+        draining.idle()
+            .orTimeout(limit.toNanos(), TimeUnit.NANOSECONDS)
+            .whenComplete((idle, timeout) -> submit(executor, closeDrained));
+        return drained;
+    }
+
+    void close() {
+        WatchDeliveries closing = deliveries;
+        closing.stop();
+        close(List.copyOf(watches), closing);
+        deliveries = new WatchDeliveries(beanContext.getConversionService());
+    }
+
+    private void close(List<Watch<S>> closing, WatchDeliveries delivering) {
+        closing.forEach(this::unsubscribe);
+        delivering.close();
+    }
+
+    private void unsubscribe(Watch<S> watch) {
+        if (!watches.remove(watch)) {
+            return;
+        }
+        try {
+            if (watch.connection().getStatus() != Connection.Status.CLOSED) {
+                watch.subscription().unsubscribe();
+            }
+        } catch (RuntimeException e) {
+            LOG.warn("Could not stop watching the bucket '{}' on connection '{}'", watch.bucket(),
+                watch.connectionName(), e);
+        }
+    }
+
+    private static void submit(Executor executor, Runnable task) {
+        try {
+            executor.execute(task);
+        } catch (RejectedExecutionException e) {
+            LOG.debug("The executor no longer accepts tasks", e);
+            task.run();
+        }
     }
 
     private static MessageListenerException startFailure(BucketListenerMethod<?> method, Exception cause) {
