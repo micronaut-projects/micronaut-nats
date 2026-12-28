@@ -26,6 +26,7 @@ import java.util.Set;
 import java.util.TreeMap;
 import java.util.TreeSet;
 import java.util.function.Supplier;
+import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 import io.micronaut.context.BeanContext;
@@ -71,7 +72,7 @@ public class NatsHealthIndicator extends AbstractHealthIndicator<Map<String, Obj
     private static final String STATUS = "status";
     private static final String SERVERS = "servers";
     private static final String LAST_ERROR = "lastError";
-    private static final Pattern USER_INFO = Pattern.compile("(\\S*?://)?\\S*@");
+    private static final Pattern WORD = Pattern.compile("\\S++");
     private static final String INVALID_CONFIGURATION = "The configuration of the connection is invalid";
 
     private final List<CheckedConnection> connections;
@@ -87,6 +88,7 @@ public class NatsHealthIndicator extends AbstractHealthIndicator<Map<String, Obj
     public NatsHealthIndicator(BeanContext beanContext, NatsJetStreamHealthConfiguration jetStreamConfiguration) {
         Map<String, CheckedConnection> byName = new TreeMap<>();
         Set<String> primaries = new TreeSet<>();
+        Set<String> qualifiers = new TreeSet<>();
         beanContext.getBeanDefinitions(Connection.class).stream()
             .sorted(Comparator.comparing(definition -> nameOf(definition).isEmpty()))
             .forEach(definition -> {
@@ -94,12 +96,14 @@ public class NatsHealthIndicator extends AbstractHealthIndicator<Map<String, Obj
                 String name = uniqueName(qualifier.orElse(DEFAULT_NAME), byName.keySet());
                 byName.put(name, new CheckedConnection(name, connectionSupplier(beanContext, definition),
                     () -> jetStreamConfiguration.isEnabled() ? jetStreamOptions(beanContext, qualifier) : Optional.empty()));
+                qualifier.ifPresent(qualifiers::add);
                 if (definition.isPrimary()) {
                     primaries.add(name);
                 }
             });
         this.connections = List.copyOf(byName.values());
-        this.defaultConnection = defaultConnection(byName.keySet(), primaries);
+        this.defaultConnection = qualifiers.contains(DEFAULT_NAME) ? DEFAULT_NAME
+            : single(primaries.isEmpty() ? byName.keySet() : primaries);
     }
 
     /**
@@ -188,7 +192,17 @@ public class NatsHealthIndicator extends AbstractHealthIndicator<Map<String, Obj
      * Masks all that precedes the host of an address, as jnats does not recognize a password with a slash.
      */
     private static String maskCredentials(String text) {
-        return USER_INFO.matcher(text).replaceAll("$1***@");
+        return WORD.matcher(text).replaceAll(word -> Matcher.quoteReplacement(maskUserInfo(word.group())));
+    }
+
+    private static String maskUserInfo(String word) {
+        int host = word.lastIndexOf('@');
+        if (host < 0) {
+            return word;
+        }
+        int scheme = word.indexOf("://");
+        String prefix = scheme >= 0 && scheme < host ? word.substring(0, scheme + 3) : "";
+        return prefix + "***" + word.substring(host);
     }
 
     /**
@@ -235,12 +249,8 @@ public class NatsHealthIndicator extends AbstractHealthIndicator<Map<String, Obj
             && definition.getScopeName().filter(scope -> !scope.equals(Prototype.class.getName())).isEmpty();
     }
 
-    private static @Nullable String defaultConnection(Set<String> names, Set<String> primaries) {
-        if (names.contains(DEFAULT_NAME)) {
-            return DEFAULT_NAME;
-        }
-        Set<String> candidates = primaries.isEmpty() ? names : primaries;
-        return candidates.size() == 1 ? candidates.iterator().next() : null;
+    private static @Nullable String single(Set<String> names) {
+        return names.size() == 1 ? names.iterator().next() : null;
     }
 
     private static String uniqueName(String name, Set<String> taken) {

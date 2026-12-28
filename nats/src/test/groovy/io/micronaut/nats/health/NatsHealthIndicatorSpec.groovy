@@ -167,6 +167,53 @@ class NatsHealthIndicatorSpec extends AbstractNatsTest {
         context.close()
     }
 
+    void "test the top-level servers next to a primary connection bean when nats.#configured is configured"() {
+        given:
+        String address = "nats://localhost:${natsContainer.getMappedPort(4222)}"
+        ApplicationContext context = ApplicationContext.run([
+                ("nats.${configured}.addresses".toString()): [address],
+                "test.primary"                             : true
+        ])
+
+        when:
+        HealthResult result = Mono.from(context.getBean(NatsHealthIndicator).result).block()
+
+        then:
+        result.details.servers == [fromPrimary ? "nats://primary:4222" : address]
+        result.details.connections.size() == 3
+
+        cleanup:
+        context.close()
+
+        where:
+        configured | fromPrimary
+        "default"  | false
+        "orders"   | true
+    }
+
+    @Factory
+    @Requires(property = "test.primary")
+    static class PrimaryConnectionFactory {
+
+        @Singleton
+        @Primary
+        @Named("primary")
+        Connection primary() {
+            connected("nats://primary:4222")
+        }
+
+        @Singleton
+        Connection unqualified() {
+            connected("nats://unqualified:4222")
+        }
+
+        private static Connection connected(String server) {
+            [getStatus   : { Connection.Status.CONNECTED },
+             getServers  : { [server] },
+             getLastError: { "" }] as Connection
+        }
+    }
+
     @Factory
     @Requires(property = "test.draining")
     static class DrainingConnectionFactory {
