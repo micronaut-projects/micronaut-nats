@@ -101,13 +101,90 @@ nats:
 
 include::{includedir}configurationProperties/io.nats.client.Options$Builder.adoc[]
 
-NOTE: Options which require objects at runtime (for example executors, listeners or handlers) can only be set through a link:{apimicronaut}context/event/BeanCreatedEventListener.html[BeanCreatedEventListener] for the `io.micronaut.nats.connect.NatsConnectionFactoryConfig`, using `getBuilder()`.
+== Listeners, authentication and TLS as beans
+
+Options which require objects at runtime are registered with the connection when they are defined as beans:
+
+|===
+|Bean type |Purpose
+
+|link:{apinats}/io/nats/client/ConnectionListener.html[ConnectionListener]
+|Connect, disconnect, reconnect and lame duck events
+
+|link:{apinats}/io/nats/client/ErrorListener.html[ErrorListener]
+|Slow consumers, heartbeat alarms, pull status warnings and discarded messages. Replaces the default listener of jnats, which logs them.
+
+|link:{apinats}/io/nats/client/ReadListener.html[ReadListener]
+|What the connection reads from the server
+
+|link:{apinats}/io/nats/client/StatisticsCollector.html[StatisticsCollector]
+|Collects the statistics of the connection
+
+|link:{apinats}/io/nats/client/AuthHandler.html[AuthHandler]
+|Authentication, for example with an NKey or a JWT from a secret store
+
+|`Supplier<char[]>`, with `@Named`
+|Supplies the token to authenticate with
+
+|link:{apinats}/io/nats/client/impl/SSLContextFactory.html[SSLContextFactory]
+|Creates the `SSLContext`. The connection then requires TLS.
+
+|link:{apinats}/io/nats/client/ReconnectDelayHandler.html[ReconnectDelayHandler]
+|The delay between reconnects
+
+|link:{apinats}/io/nats/client/ServerPool.html[ServerPool]
+|The order in which the servers are tried
+|===
+
+[source,java]
+----
+@Singleton // <1>
+public class LoggingConnectionListener implements ConnectionListener {
+
+    @Override
+    public void connectionEvent(Connection connection, Events type) {
+        LOG.info("{}", type);
+    }
+}
+
+@Singleton
+@Named("server1") // <2>
+public class VaultAuthHandler implements AuthHandler {
+    // ...
+}
+----
+
+<1> A bean without a name applies to every connection
+<2> A bean with a name applies to the connection of that name only
+
+Several `ConnectionListener`, `ErrorListener` or `ReadListener` beans are all called, in the order of the beans. Of the other types a connection uses one bean: a bean named like the connection is preferred to one without a name, and a `@Primary` bean to the others.
+
+* An `AuthHandler` or token supplier is not used for a connection with configured authentication (`credentials`, `nkey-seed`, `token` or `username`), and an `SSLContextFactory` is not used for a connection with a `tls` configuration.
+* A `Supplier<char[]>` without a name is never used, as it may supply a secret that is not meant for NATS.
+* With several connections, a `ServerPool` has to be named or a `@Prototype`, as each connection needs its own. A `StatisticsCollector` singleton without a name collects the sum of all connections.
+* A bean that is registered with a connection can not have that `Connection`, or a client that uses it, injected directly. Inject a `Provider` instead.
+
+An NKey seed, and the JWT that belongs to it, can also be configured directly:
+
+[configuration]
+----
+nats:
+  default:
+    addresses:
+      - "nats://localhost:4222"
+    nkey-seed: ${NATS_NKEY_SEED}
+    jwt: ${NATS_JWT} # <1>
+----
+
+<1> Only if the server authenticates with JWTs
+
+NOTE: Other options which require objects at runtime, for example executors, can only be set through a link:{apimicronaut}context/event/BeanCreatedEventListener.html[BeanCreatedEventListener] for the `io.micronaut.nats.connect.NatsConnectionFactoryConfig`, using `getBuilder()`. A bean of a type above replaces an object of the same type that is set this way, except for authentication.
 
 == Development mode
 
 In development mode, a restart of the application keeps each NATS connection open and hands it to the next application context, until the configuration under `nats` or `micronaut.executors.consumer` changes, which closes it and connects again. The `JetStream` and `JetStreamManagement` beans are created again by each context, over the connection it was handed.
 
-A connection is not kept when the application may customise its configuration: when a link:{apimicronaut}context/event/BeanCreatedEventListener.html[BeanCreatedEventListener] or link:{apimicronaut}context/event/BeanInitializedEventListener.html[BeanInitializedEventListener] of `NatsConnectionFactoryConfig`, or of a type it is assignable to such as `Object`, is present, or a bean replaces `NatsConnectionFactoryConfig`. Such a listener may give the connection objects of the application, such as a connection or error listener, which would otherwise outlive the code that defined them. Each context then opens its own connection, as outside development mode.
+A connection is not kept when the application may customise its configuration: when a link:{apimicronaut}context/event/BeanCreatedEventListener.html[BeanCreatedEventListener] or link:{apimicronaut}context/event/BeanInitializedEventListener.html[BeanInitializedEventListener] of `NatsConnectionFactoryConfig`, or of a type it is assignable to such as `Object`, is present, a bean replaces `NatsConnectionFactoryConfig`, or a bean is registered with a connection as described above. Such a listener may give the connection objects of the application, such as a connection or error listener, which would otherwise outlive the code that defined them. Each context then opens its own connection, as outside development mode.
 
 When the restart that adds the first such listener or bean has already been handed the kept connection, the new context closes it as it starts and connects again, with the listener applied. It does this before the beans created at startup, unless a bean asks to be created first, for example with `@Order(Ordered.HIGHEST_PRECEDENCE)`. The `JetStream` beans, the `@NatsClient` and `@JetStreamClient` clients and the consumers are made again over the new connection. A `KeyValue` or `ObjectStore` handle is not: a bean created before the context connects again keeps a handle on the closed connection. A bean that asks to be created first should therefore not receive such a handle, but take one once the context has started, for example from the `Connection` bean with `connection.keyValue(bucket)` in a `StartupEvent` listener, which the context calls after it has connected again.
 

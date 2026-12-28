@@ -21,7 +21,9 @@ import java.util.Collections;
 import java.util.Set;
 import java.util.WeakHashMap;
 import java.util.concurrent.ExecutorService;
+import java.util.function.Consumer;
 
+import io.micronaut.context.BeanContext;
 import io.micronaut.context.annotation.Bean;
 import io.micronaut.context.annotation.EachBean;
 import io.micronaut.context.annotation.Factory;
@@ -33,6 +35,7 @@ import io.micronaut.scheduling.TaskExecutors;
 import io.micronaut.scheduling.executor.ExecutorConfiguration;
 import io.nats.client.Connection;
 import io.nats.client.Nats;
+import io.nats.client.Options;
 import jakarta.inject.Named;
 import jakarta.inject.Singleton;
 
@@ -54,10 +57,12 @@ public class NatsConnectionFactory {
 
     /**
      * Creates the connection: outside development mode, and in development mode when an application listener or bean
-     * may change its configuration, as {@link EffectiveConnectionCondition} tells.
+     * may change its configuration, as {@link EffectiveConnectionCondition} tells. The listeners, handlers and
+     * factories defined as beans are registered with it.
      *
      * @param connectionFactory The factory to create the connection
      * @param executorService   The messaging executer service
+     * @param beanContext       The context, to look up the beans to register
      * @return The connection
      */
     @Bean(preDestroy = "close")
@@ -65,8 +70,10 @@ public class NatsConnectionFactory {
     @EachBean(NatsConnectionFactoryConfig.class)
     @Requires(condition = EffectiveConnectionCondition.class)
     Connection connection(NatsConnectionFactoryConfig connectionFactory,
-            @Named(TaskExecutors.MESSAGE_CONSUMER) ExecutorService executorService) {
-        return connect(connectionFactory, executorService);
+            @Named(TaskExecutors.MESSAGE_CONSUMER) ExecutorService executorService,
+            BeanContext beanContext) {
+        ConnectionOptionBeans beans = new ConnectionOptionBeans(beanContext, connectionFactory);
+        return connect(connectionFactory, executorService, beans::applyTo);
     }
 
     /**
@@ -89,7 +96,7 @@ public class NatsConnectionFactory {
     @Retain(invalidatedBy = {NatsConnectionFactoryConfig.PREFIX, ExecutorConfiguration.PREFIX_CONSUMER})
     Connection retainedConnection(NatsConnectionFactoryConfig connectionFactory,
             @Named(TaskExecutors.MESSAGE_CONSUMER) ExecutorService executorService) {
-        Connection connection = connect(connectionFactory, executorService);
+        Connection connection = connect(connectionFactory, executorService, builder -> { });
         RETAINABLE.add(connection);
         return connection;
     }
@@ -104,9 +111,12 @@ public class NatsConnectionFactory {
         return RETAINABLE.contains(connection);
     }
 
-    private static Connection connect(NatsConnectionFactoryConfig connectionFactory, ExecutorService executorService) {
+    private static Connection connect(NatsConnectionFactoryConfig connectionFactory, ExecutorService executorService,
+            Consumer<Options.Builder> customizer) {
         try {
-            return Nats.connect(connectionFactory.toOptionsBuilder().executor(executorService).build());
+            Options.Builder builder = connectionFactory.toOptionsBuilder();
+            customizer.accept(builder);
+            return Nats.connect(builder.executor(executorService).build());
         } catch (IOException | InterruptedException | GeneralSecurityException e) {
             throw new BeanInstantiationException("Error creating connection to nats", e);
         }

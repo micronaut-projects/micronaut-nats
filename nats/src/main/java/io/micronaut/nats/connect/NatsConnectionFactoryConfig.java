@@ -20,6 +20,7 @@ import io.micronaut.context.annotation.ConfigurationProperties;
 import io.micronaut.context.annotation.EachProperty;
 import io.micronaut.context.annotation.Parameter;
 import io.micronaut.context.annotation.Requires;
+import io.micronaut.context.exceptions.ConfigurationException;
 import io.micronaut.core.annotation.Experimental;
 import org.jspecify.annotations.Nullable;
 import io.nats.client.JetStreamOptions;
@@ -95,6 +96,10 @@ public class NatsConnectionFactoryConfig {
     private String token;
 
     private String credentials;
+
+    private String nkeySeed;
+
+    private String jwt;
 
     private TLS tls;
 
@@ -326,6 +331,29 @@ public class NatsConnectionFactoryConfig {
     }
 
     /**
+     * @param nkeySeed the seed of the NKey to authenticate with
+     * @since 5.2.0
+     */
+    public void setNkeySeed(@Nullable String nkeySeed) {
+        this.nkeySeed = nkeySeed;
+    }
+
+    /**
+     * @param jwt the user JWT that belongs to the NKey seed
+     * @since 5.2.0
+     */
+    public void setJwt(@Nullable String jwt) {
+        this.jwt = jwt;
+    }
+
+    /**
+     * @return Whether TLS is configured
+     */
+    boolean hasTls() {
+        return tls != null;
+    }
+
+    /**
      * @param tls The tls configuration
      */
     public void setTls(NatsConnectionFactoryConfig.@Nullable TLS tls) {
@@ -364,6 +392,11 @@ public class NatsConnectionFactoryConfig {
 
         if (this.credentials != null && !this.credentials.isEmpty()) {
             builder = builder.authHandler(Nats.credentials(this.credentials));
+        } else if (this.nkeySeed != null && !this.nkeySeed.isEmpty()) {
+            builder = builder.authHandler(Nats.staticCredentials(
+                this.jwt == null ? null : this.jwt.toCharArray(), this.nkeySeed.toCharArray()));
+        } else if (this.jwt != null && !this.jwt.isEmpty()) {
+            throw new ConfigurationException("The JWT of the NATS connection '" + name + "' requires an nkey-seed");
         } else if (this.token != null && !this.token.isEmpty()) {
             builder = builder.token(this.token.toCharArray());
         } else if (this.username != null && !this.username.isEmpty()) {

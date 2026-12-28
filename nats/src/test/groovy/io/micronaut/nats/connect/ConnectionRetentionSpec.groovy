@@ -29,6 +29,7 @@ import io.micronaut.inject.BeanDefinition
 import io.micronaut.inject.qualifiers.Qualifiers
 import io.micronaut.scheduling.TaskExecutors
 import io.nats.client.Connection
+import io.nats.client.ErrorListener
 import io.nats.client.JetStream
 import io.nats.client.JetStreamManagement
 import jakarta.inject.Singleton
@@ -87,7 +88,7 @@ class ConnectionRetentionSpec extends Specification {
         context.close()
 
         where:
-        customiser << ['config', 'object', 'raw', 'initialized']
+        customiser << ['config', 'object', 'raw', 'initialized', 'bean']
     }
 
     void "a listener of another type does not keep the connection from being retained"() {
@@ -158,6 +159,11 @@ class ConnectionRetentionSpec extends Specification {
         NatsConnectionFactoryConfig onInitialized(BeanInitializingEvent<NatsConnectionFactoryConfig> event) {
             return event.bean
         }
+    }
+
+    @Singleton
+    @Requires(property = 'spec.customiser', value = 'bean')
+    static class RegisteredErrorListener implements ErrorListener {
     }
 
     @Singleton

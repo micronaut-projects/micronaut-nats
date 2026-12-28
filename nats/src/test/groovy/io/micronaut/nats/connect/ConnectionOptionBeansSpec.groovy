@@ -1,0 +1,232 @@
+package io.micronaut.nats.connect
+
+import io.micronaut.context.ApplicationContext
+import io.micronaut.context.annotation.EachBean
+import io.micronaut.context.annotation.Factory
+import io.micronaut.context.annotation.Parameter
+import io.micronaut.context.annotation.Requires
+import io.micronaut.core.annotation.Order
+import io.micronaut.inject.qualifiers.Qualifiers
+import io.micronaut.nats.AbstractNatsTest
+import io.nats.client.AuthHandler
+import io.nats.client.Connection
+import io.nats.client.ConnectionListener
+import io.nats.client.ErrorListener
+import io.nats.client.NKey
+import io.nats.client.Options
+import io.nats.client.ReadListener
+import io.nats.client.ReconnectDelayHandler
+import io.nats.client.impl.SSLContextFactory
+import io.nats.client.impl.SSLContextFactoryProperties
+import jakarta.inject.Named
+import jakarta.inject.Singleton
+import spock.util.concurrent.PollingConditions
+
+import java.time.Duration
+import java.util.concurrent.CopyOnWriteArrayList
+import java.util.function.Supplier
+
+import javax.net.ssl.SSLContext
+
+class ConnectionOptionBeansSpec extends AbstractNatsTest {
+
+    void "beans are registered with the connections they apply to"() {
+        given:
+        ApplicationContext context = startContext([
+                "nats.other.addresses": ["nats://localhost:${natsContainer.getMappedPort(4222)}"],
+        ])
+        Received received = context.getBean(Received)
+
+        when:
+        Options main = context.getBean(Connection).options
+        Options other = context.getBean(Connection, Qualifiers.byName("other")).options
+
+        then: "every connection listener that applies is called, although the first one fails"
+        new PollingConditions(timeout: 5).eventually {
+            assert received.names.count("all") == 2
+            assert received.names.count("other") == 1
+        }
+
+        and: "a named bean is preferred to one without a name"
+        main.reconnectDelayHandler.getWaitTime(1) == Duration.ofSeconds(1)
+        other.reconnectDelayHandler.getWaitTime(1) == Duration.ofSeconds(2)
+
+        and: "a bean made for each connection applies to its own"
+        main.readListener.name == "default"
+        other.readListener.name == "other"
+
+        and: "a single listener is registered as it is"
+        main.errorListener.is(context.getBean(ErrorListener))
+
+        and: "only a named supplier of characters supplies the token"
+        main.tokenChars == null
+        new String(other.tokenChars) == "secret"
+
+        cleanup:
+        context.close()
+    }
+
+    void "configured authentication and tls are preferred to beans"() {
+        given:
+        NKey nkey = NKey.createUser(null)
+        ApplicationContext context = ApplicationContext.run([
+                "spec.name"                    : "ConnectionOptionBeansSpec.security",
+                "nats.default.addresses"       : ["nats://localhost:4222"],
+                "nats.nkey.addresses"          : ["nats://localhost:4222"],
+                "nats.nkey.nkey-seed"          : new String(nkey.seed),
+                "nats.nkey.jwt"                : "a.b.c",
+                "nats.nkey.tls.trust-store-type": "PKIX",
+        ], "test")
+
+        when:
+        Options beans = optionsOf(context, "default")
+        Options configured = optionsOf(context, "nkey")
+
+        then:
+        beans.authHandler.is(context.getBean(AuthHandler))
+        beans.sslContext.is(context.getBean(TestSslContextFactory).sslContext)
+        new String(configured.authHandler.ID) == new String(nkey.publicKey)
+        new String(configured.authHandler.JWT) == "a.b.c"
+        !configured.sslContext.is(context.getBean(TestSslContextFactory).sslContext)
+
+        cleanup:
+        context.close()
+    }
+
+    private static Options optionsOf(ApplicationContext context, String name) {
+        NatsConnectionFactoryConfig config = context.getBean(NatsConnectionFactoryConfig, Qualifiers.byName(name))
+        Options.Builder builder = config.toOptionsBuilder()
+        new ConnectionOptionBeans(context, config).applyTo(builder)
+        return builder.build()
+    }
+
+    @Singleton
+    @Requires(property = "spec.name", value = "ConnectionOptionBeansSpec")
+    static class Received {
+        final List<String> names = new CopyOnWriteArrayList<>()
+    }
+
+    @Factory
+    @Requires(property = "spec.name", value = "ConnectionOptionBeansSpec")
+    static class Beans {
+
+        @Singleton
+        @Order(-1)
+        ConnectionListener failing() {
+            return { Connection connection, ConnectionListener.Events type -> throw new IllegalStateException("expected") } as ConnectionListener
+        }
+
+        @Singleton
+        ConnectionListener all(Received received) {
+            return new Recorder(received: received, name: "all")
+        }
+
+        @Singleton
+        @Named("other")
+        ConnectionListener other(Received received) {
+            return new Recorder(received: received, name: "other")
+        }
+
+        @EachBean(NatsConnectionFactoryConfig)
+        ReadListener readListener(@Parameter String name) {
+            return new NamedReadListener(name: name)
+        }
+
+        @Singleton
+        ErrorListener errorListener() {
+            return new ErrorListener() { }
+        }
+
+        @Singleton
+        ReconnectDelayHandler delay() {
+            return new Delay(seconds: 1)
+        }
+
+        @Singleton
+        @Named("other")
+        ReconnectDelayHandler otherDelay() {
+            return new Delay(seconds: 2)
+        }
+
+        @Singleton
+        Supplier<char[]> unrelatedSecret() {
+            return new Token(token: "unrelated")
+        }
+
+        @Singleton
+        @Named("default")
+        Supplier<String> text() {
+            return { "text" } as Supplier<String>
+        }
+
+        @Singleton
+        @Named("other")
+        Supplier<char[]> token() {
+            return new Token(token: "secret")
+        }
+    }
+
+    static class Recorder implements ConnectionListener {
+        Received received
+        String name
+
+        @Override
+        void connectionEvent(Connection connection, ConnectionListener.Events type) {
+            if (type == ConnectionListener.Events.CONNECTED) {
+                received.names.add(name)
+            }
+        }
+    }
+
+    static class NamedReadListener implements ReadListener {
+        String name
+    }
+
+    static class Delay implements ReconnectDelayHandler {
+        long seconds
+
+        @Override
+        Duration getWaitTime(long totalTries) {
+            return Duration.ofSeconds(seconds)
+        }
+    }
+
+    static class Token implements Supplier<char[]> {
+        String token
+
+        @Override
+        char[] get() {
+            return token.toCharArray()
+        }
+    }
+
+    @Singleton
+    @Requires(property = "spec.name", value = "ConnectionOptionBeansSpec.security")
+    static class TestAuthHandler implements AuthHandler {
+        @Override
+        byte[] sign(byte[] nonce) {
+            return new byte[0]
+        }
+
+        @Override
+        char[] getID() {
+            return new char[0]
+        }
+
+        @Override
+        char[] getJWT() {
+            return new char[0]
+        }
+    }
+
+    @Singleton
+    @Requires(property = "spec.name", value = "ConnectionOptionBeansSpec.security")
+    static class TestSslContextFactory implements SSLContextFactory {
+        final SSLContext sslContext = SSLContext.getInstance("TLS")
+
+        @Override
+        SSLContext createSSLContext(SSLContextFactoryProperties properties) {
+            return sslContext
+        }
+    }
+}
