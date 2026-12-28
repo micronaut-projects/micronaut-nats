@@ -20,6 +20,8 @@ A `@Subject` argument of a `@NatsListener` or `@JetStreamListener` method, or of
 
 A request of a `@NatsClient` that gets no reply fails with a `NatsRequestException`: `NatsRequestTimeoutException`, `NatsNoRespondersException`, `NatsConnectionClosingException` or the class itself. Before, the exception of jnats reached the caller, such as a `CancellationException`, also when jnats gave up on a request at its `request-cleanup-interval`. It is now the cause.
 
+A request of a `@NatsClient` method that returns a `CompletionStage` gets its reply. Before, every such request failed with an `IntrospectionException`.
+
 How long a client waits for a reply can be set with `@RequestTimeout` and with `nats.<connection>.request-timeout`, see <<rpc, Request-Reply>>.
 
 === NATS services
@@ -54,6 +56,8 @@ ann:nats.jetstream.annotation.MessageTtl[] sets a TTL for the messages of a `@Je
 
 With Micrometer, the library records the statistics of the connections, times the listener methods, the publishes and requests of the clients and the requests of the endpoints, and gauges the pending messages of the durable JetStream consumers, see <<metrics, Metrics>>. The publishes and requests of a `@NatsClient` are timed as `nats.producer.duration` and `nats.producer.request.duration`. `micronaut.metrics.binders.nats.enabled: false` disables the metrics.
 
+The methods of the Key-Value and Object Store listeners are timed as `nats.jetstream.keyvalue.listener.duration` and `nats.jetstream.objectstore.listener.duration`.
+
 === Health
 
 The health indicator reports each connection under `connections`, and masks the credentials in server addresses. With `endpoints.health.nats.jetstream.enabled: true` it checks JetStream too, see <<health, NATS Health Indicator>>.
@@ -77,7 +81,7 @@ In development mode, a restart of the application keeps the NATS connections ope
 === Configuration options
 
 * All options of the jnats `Options.Builder` that can be converted from a configuration value can be set underneath a connection, and a key store can be configured for mutual TLS, see <<config, Configuring the connection>>.
-* Connection and error listeners, authentication handlers, SSL context factories and other jnats runtime objects that are defined as beans are registered with the connections, see <<config, Configuring the connection>>. An NKey seed and its JWT can be configured with `nkey-seed` and `jwt`.
+* Connection and error listeners, authentication handlers, SSL context factories and other jnats runtime objects that are defined as beans are registered with the connections, see <<config, Configuring the connection>>. An NKey seed and its JWT can be configured with `nkey-seed` and `jwt`, and `token-supplier` names the `Supplier<char[]>` bean that supplies the token.
 * Streams support mirrors, sources, subject transforms, republish, placement, consumer limits, compression and metadata, see <<configuration, Stream configuration>>.
 * Key/value buckets support mirrors, sources, republish, placement, compression and metadata, see <<kv_configuration, Key/Value configuration>>.
 * Object stores support placement, compression and metadata, see <<os_configuration, Object Store configuration>>.
@@ -87,11 +91,13 @@ In development mode, a restart of the application keeps the NATS connections ope
 
 * Exceptions thrown by a `@NatsListener` method, or while its reply is sent, are passed to the `NatsListenerExceptionHandler`. Before, they bypassed it.
 * The `queue` of ann:nats.jetstream.annotation.JetStreamListener[] is used for every `@PushConsumer` method without a `queue` of its own. Before, it was ignored.
-* Beans of jnats runtime types, such as `ConnectionListener` or `AuthHandler`, are registered with every connection, or with the one they are named like. Before, they were ignored. An `SSLContextFactory` bean without a name makes every connection without a `tls` configuration require TLS.
+* Beans of jnats runtime types, such as `ConnectionListener` or `AuthHandler`, are registered with every connection, or with the one they are named like. Before, they were ignored. An `SSLContextFactory` bean without a name makes every connection without a `tls` configuration require TLS. With several connections, a `ServerPool` bean that is neither named nor a `@Prototype` fails the startup.
+* For a listener with a `clientId` and several methods, `ConsumerRegistry` returns the subscriptions of all of them, and all their dispatchers are closed on shutdown. Before, this applied to one of the methods only. The dispatchers of `@PushConsumer` methods are closed in the same way.
 * Before a connection is closed, the messages which are still waiting to be sent are flushed for a short, limited time.
 * With `use-dispatcher-with-executor`, the messages of a `@NatsListener` which still wait in the executor are skipped once the consumers are closed. Before, they could still be processed.
 * The default `consumer` executor is a cached thread pool, without a limit on the number of threads. Before, it was a fixed pool. With `use-dispatcher-with-executor`, the number of messages handled in parallel is therefore no longer limited by default, see <<consumerThreads, Threads>>.
 * The health indicator checks every connection, opens those the application has not used yet, and is `DOWN` if any of them is not connected. Before, it checked one connection only.
+* jnats is updated from 2.26.0 to 2.27.0. Since 2.26.3, `Subscription.getPendingMessageCount()` returns `-1` for a subscription of a dispatcher. Before, it returned `0`.
 
 === Deprecations
 
