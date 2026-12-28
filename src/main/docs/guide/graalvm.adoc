@@ -1,0 +1,3 @@
+Micronaut NATS is compatible with GraalVM Native Image.
+
+The module marks the classes of the NATS client that hold random seeds (`io.nats.client.NUID` and `io.nats.client.support.RandomUtils`) for run-time initialization, so you do not need any additional `native-image` options.

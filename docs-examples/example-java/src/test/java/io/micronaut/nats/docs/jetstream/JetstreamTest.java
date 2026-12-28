@@ -9,7 +9,6 @@ import io.nats.client.PublishOptions;
 import io.nats.client.api.PublishAck;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestInstance;
-import org.junit.jupiter.api.condition.DisabledInNativeImage;
 
 import java.nio.charset.StandardCharsets;
 import java.util.Map;
@@ -19,7 +18,6 @@ import static org.awaitility.Awaitility.await;
 
 @MicronautTest
 @Property(name = "spec.name", value = "JetstreamTest")
-@DisabledInNativeImage
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
 class JetstreamTest implements TestPropertyProvider {
 
