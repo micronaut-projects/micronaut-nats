@@ -60,6 +60,7 @@ record BucketListenerMethod<B>(ExecutableMethod<B, ?> method, String name, Strin
     /**
      * @return The parameters of the method, without the continuation of a {@code suspend} function
      */
+    @SuppressWarnings("java:S1452")
     Argument<?>[] arguments() {
         Argument<?>[] arguments = method.getArguments();
         return method.isSuspend() ? Arrays.copyOf(arguments, arguments.length - 1) : arguments;
