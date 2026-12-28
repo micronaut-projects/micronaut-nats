@@ -24,6 +24,7 @@ dependencies {
 
     testImplementation mn.micronaut.management
     testImplementation libs.micronaut.rxjava3
+    testImplementation mnMicrometer.micronaut.micrometer.core
     testImplementation mnTest.micronaut.test.spock
 }
 
