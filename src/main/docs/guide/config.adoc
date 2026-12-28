@@ -107,6 +107,7 @@ include::{includedir}configurationProperties/io.nats.client.Options$Builder.adoc
 
 NOTE: Options which require objects at runtime (for example executors, listeners or handlers) can only be set through a link:{apimicronaut}context/event/BeanCreatedEventListener.html[BeanCreatedEventListener] for the `io.micronaut.nats.connect.NatsConnectionFactoryConfig`, using `getBuilder()`.
 
+[[consumerThreads]]
 == Threads
 
 All connections and the listeners share the `consumer` executor. It is a cached thread pool by default, which has no limit on the number of threads. To limit it, configure a fixed pool:

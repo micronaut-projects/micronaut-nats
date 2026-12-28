@@ -2,9 +2,9 @@ The quick start section presented a trivial example of what is possible with the
 
 The implementation that powers `@NatsListener` (defined by the api:nats.intercept.NatsConsumerAdvice[] class) is, however, very flexible and offers a range of options for consuming NATS message.
 
-== Threads
+== Virtual threads
 
-The methods of the listeners are called on the threads of the `consumer` executor, which all connections share. Each listener method occupies one thread for as long as it is subscribed, and handles one message at a time and in order. Each connection occupies two more threads to read and write, and another one once it sends a request, which includes the use of JetStream.
+The methods of the listeners are called on the threads of the `consumer` executor, see <<consumerThreads, Threads>>. Each listener method handles one message at a time and in order.
 
 To call the methods on virtual threads, configure the executor to start a virtual thread per task:
 
@@ -21,4 +21,4 @@ NOTE: Set both properties. Any property under `micronaut.executors.consumer` rep
 
 The messages of a listener method are still handled one at a time and in order on virtual threads.
 
-WARNING: This changes when `use-dispatcher-with-executor` is enabled on the connection: each message is then a task of its own, so their order is not kept, and only the number of threads of the executor limits how many are handled at the same time. An executor with a thread per task has no such limit. To set one, use `type: fixed` with `n-threads`, and count one thread for each listener method, those of the connections, and at least one more to handle the messages. Without a free thread, no message is handled.
+WARNING: This changes when `use-dispatcher-with-executor` is enabled on the connection: each message is then a task of its own, so their order is not kept, and only the number of threads of the executor limits how many are handled at the same time. An executor with a thread per task has no such limit. To set one, use a fixed pool, see <<consumerThreads, Threads>>.
