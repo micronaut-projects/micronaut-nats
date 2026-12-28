@@ -46,6 +46,8 @@ final class BucketWatches<S extends NatsWatchSubscription<?>> {
 
     private final List<Watch<S>> watches = new CopyOnWriteArrayList<>();
 
+    private volatile StageWaits stageWaits = new StageWaits();
+
     BucketWatches(BeanContext beanContext) {
         this.beanContext = beanContext;
     }
@@ -67,6 +69,10 @@ final class BucketWatches<S extends NatsWatchSubscription<?>> {
         } catch (IOException | JetStreamApiException | RuntimeException e) {
             throw startFailure(method, e);
         }
+    }
+
+    StageWaits stageWaits() {
+        return stageWaits;
     }
 
     Set<String> buckets(String connectionName) {
@@ -100,6 +106,8 @@ final class BucketWatches<S extends NatsWatchSubscription<?>> {
             }
         }
         watches.clear();
+        stageWaits.release();
+        stageWaits = new StageWaits();
     }
 
     private static MessageListenerException startFailure(BucketListenerMethod<?> method, Exception cause) {

@@ -146,11 +146,12 @@ public class KeyValueListenerAdvice
     }
 
     private <B> KeyValueWatcher watcher(BucketListenerMethod<B> listener, B bean, KeyValueEntryBinder binder) {
+        StageWaits waits = watches.stageWaits();
         return new KeyValueWatcher() {
             @Override
             public void watch(KeyValueEntry entry) {
                 if (binder.accepts(entry)) {
-                    deliver(listener, bean, binder, entry);
+                    deliver(listener, bean, binder, waits, entry);
                 }
             }
 
@@ -161,9 +162,9 @@ public class KeyValueListenerAdvice
     }
 
     private <B> void deliver(BucketListenerMethod<B> listener, B bean, KeyValueEntryBinder binder,
-        KeyValueEntry entry) {
+        StageWaits waits, KeyValueEntry entry) {
         try {
-            listener.invoke(bean, binder.bind(entry));
+            listener.invoke(bean, waits, binder.bind(entry));
         } catch (Throwable e) {
             handleException(new KeyValueListenerException("An error occurred processing the key '" + entry.getKey()
                 + "' of the bucket '" + listener.bucket() + "' with " + listener.name(), e, bean, entry));

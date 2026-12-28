@@ -24,6 +24,7 @@ import io.nats.client.api.KeyValueWatchOption
 import jakarta.inject.Inject
 import jakarta.inject.Singleton
 import org.jspecify.annotations.Nullable
+import reactor.core.publisher.Mono
 import spock.lang.Unroll
 import spock.util.concurrent.PollingConditions
 
@@ -249,6 +250,7 @@ class KeyValueSpec extends AbstractJetstreamTest {
         "contradicting options" | "UPDATES_ONLY and INCLUDE_HISTORY cannot be combined"
         "metadata and a value"  | "META_ONLY delivers no values"
         "a message parameter"   | "parameter 'message': a Message cannot be the value of a key"
+        "a reactive return"     | "reactive return types are not supported, return a CompletionStage instead"
         "no JetStream"          | "the NATS connection 'other' has no JetStream configuration"
     }
 
@@ -339,6 +341,16 @@ class KeyValueSpec extends AbstractJetstreamTest {
     static class MessageParameterListener {
         @KeyValueListener('examplebucket')
         void onValue(Message message) {
+        }
+    }
+
+    @Requires(property = 'spec.name', value = 'KeyValueSpec')
+    @Requires(property = 'listener', value = 'a reactive return')
+    @Singleton
+    static class ReactiveReturnListener {
+        @KeyValueListener('examplebucket')
+        Mono<Void> onValue(String value) {
+            Mono.empty()
         }
     }
 

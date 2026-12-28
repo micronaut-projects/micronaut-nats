@@ -27,9 +27,11 @@ class KeyValueTest:
         self.key_value_store_holder.put("config.color", "blue")
         self.key_value_store_holder.store.delete("config.color")
 
+        updates = ["config.color=blue"]
+        changes = ["PUT config.color blue", "DELETE config.color None"]
         for _ in range(100):
-            if len(self.config_listener.changes) == 2:
+            if list(self.config_listener.updates) == updates and list(self.config_listener.changes) == changes:
                 break
             sleep(0.1)
-        assert list(self.config_listener.updates) == ["config.color=blue"]
-        assert list(self.config_listener.changes) == ["PUT config.color blue", "DELETE config.color None"]
+        assert list(self.config_listener.updates) == updates
+        assert list(self.config_listener.changes) == changes

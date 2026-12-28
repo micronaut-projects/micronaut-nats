@@ -129,10 +129,11 @@ public class ObjectStoreListenerAdvice
     }
 
     private <B> ObjectStoreWatcher watcher(BucketListenerMethod<B> listener, B bean) {
+        StageWaits waits = watches.stageWaits();
         return new ObjectStoreWatcher() {
             @Override
             public void watch(ObjectInfo objectInfo) {
-                deliver(listener, bean, objectInfo);
+                deliver(listener, bean, waits, objectInfo);
             }
 
             @Override
@@ -141,9 +142,10 @@ public class ObjectStoreListenerAdvice
         };
     }
 
-    private <B> void deliver(BucketListenerMethod<B> listener, B bean, ObjectInfo objectInfo) {
+    private <B> void deliver(BucketListenerMethod<B> listener, B bean, StageWaits waits,
+        ObjectInfo objectInfo) {
         try {
-            listener.invoke(bean, objectInfo);
+            listener.invoke(bean, waits, objectInfo);
         } catch (Throwable e) {
             handleException(new ObjectStoreListenerException("An error occurred processing the object '"
                 + objectInfo.getObjectName() + "' of the bucket '" + listener.bucket() + "' with " + listener.name(),

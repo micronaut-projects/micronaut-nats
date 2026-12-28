@@ -142,6 +142,34 @@ class NatsReloadTest {
         }
         """;
 
+    private static final String UNFINISHED_BUCKET_LISTENER = """
+        package example;
+
+        import io.micronaut.nats.jetstream.annotation.KeyValueListener;
+        import io.nats.client.api.KeyValueWatchOption;
+        import jakarta.inject.Singleton;
+
+        import java.util.List;
+        import java.util.concurrent.CompletableFuture;
+        import java.util.concurrent.CompletionStage;
+        import java.util.concurrent.CopyOnWriteArrayList;
+
+        @Singleton
+        public class UnfinishedListener {
+            private final List<String> received = new CopyOnWriteArrayList<>();
+
+            @KeyValueListener(bucket = "%s", options = KeyValueWatchOption.UPDATES_ONLY)
+            public CompletionStage<Void> receive(String value) {
+                received.add("%s " + value);
+                return new CompletableFuture<>();
+            }
+
+            public List<String> received() {
+                return received;
+            }
+        }
+        """;
+
     /**
      * An application listener that gives the connection a callback of the application: the connection must then not be
      * retained, or it would keep the callback, and its class, of the stopped generation.
@@ -323,6 +351,33 @@ class NatsReloadTest {
             // neither the dispatchers of the first generation, the retained connection, nor the development-only reloader keep it reachable
             ReloadTck.assertRetiredGenerationsCollected(harness);
             management.deleteStream(STREAM);
+            connection.keyValueManagement().delete(BUCKET);
+        }
+    }
+
+    @Test
+    void aRestartReleasesAListenerWaitingOnTheExecutorOfTheRetainedConnection() throws Exception {
+        String address = "nats://" + nats.getHost() + ":" + nats.getMappedPort(CLIENT_PORT);
+        try (Connection connection = Nats.connect(address);
+             ReloadHarness harness = ReloadHarness.inDirectory(project)) {
+            harness.property("nats.default.addresses", address);
+            harness.property("nats.default.use-dispatcher-with-executor", "true");
+            harness.property("nats.default.jetstream.keyvalue." + BUCKET + ".storage-type", "Memory");
+            harness.source("example.UnfinishedListener", UNFINISHED_BUCKET_LISTENER.formatted(BUCKET, "first"));
+            harness.start();
+            Connection retained = harness.context().getBean(Connection.class);
+            assertTrue(retained.getOptions().useDispatcherWithExecutor());
+            connection.keyValue(BUCKET).put("key", "one");
+            awaitTrue("the first generation waits", () -> received(harness.context(), "example.UnfinishedListener").contains("first one"));
+
+            harness.source("example.UnfinishedListener", UNFINISHED_BUCKET_LISTENER.formatted(BUCKET, "second"));
+            harness.reload();
+            assertEquals(2, harness.generation());
+
+            ReloadTck.assertRetained(harness, retained);
+            connection.keyValue(BUCKET).put("key", "two");
+            awaitTrue("the second generation receives", () -> received(harness.context(), "example.UnfinishedListener").contains("second two"));
+            ReloadTck.assertRetiredGenerationsCollected(harness);
             connection.keyValueManagement().delete(BUCKET);
         }
     }

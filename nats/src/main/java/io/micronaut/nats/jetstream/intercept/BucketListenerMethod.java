@@ -15,6 +15,7 @@
  */
 package io.micronaut.nats.jetstream.intercept;
 
+import io.micronaut.core.async.publisher.Publishers;
 import io.micronaut.inject.BeanDefinition;
 import io.micronaut.inject.ExecutableMethod;
 import io.micronaut.messaging.exceptions.MessageListenerException;
@@ -23,7 +24,6 @@ import org.jspecify.annotations.Nullable;
 
 import java.lang.annotation.Annotation;
 import java.util.concurrent.CompletionStage;
-import java.util.concurrent.ExecutionException;
 
 /**
  * A listener method that watches a bucket.
@@ -50,6 +50,9 @@ record BucketListenerMethod<B>(ExecutableMethod<B, ?> method, String name, Strin
         if (method.isSuspend()) {
             throw listener.invalid("suspend functions are not supported, return a CompletionStage instead");
         }
+        if (Publishers.isConvertibleToPublisher(method.getReturnType().getType())) {
+            throw listener.invalid("reactive return types are not supported, return a CompletionStage instead");
+        }
         return listener;
     }
 
@@ -57,13 +60,9 @@ record BucketListenerMethod<B>(ExecutableMethod<B, ?> method, String name, Strin
         return new MessageListenerException("Invalid listener " + name + ": " + problem);
     }
 
-    void invoke(B bean, @Nullable Object... arguments) throws Throwable {
+    void invoke(B bean, StageWaits waits, @Nullable Object... arguments) throws Throwable {
         if (method.invoke(bean, arguments) instanceof CompletionStage<?> stage) {
-            try {
-                stage.toCompletableFuture().get();
-            } catch (ExecutionException e) {
-                throw e.getCause();
-            }
+            waits.await(stage);
         }
     }
 
