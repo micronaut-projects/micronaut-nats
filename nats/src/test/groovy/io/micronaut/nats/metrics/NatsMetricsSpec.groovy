@@ -13,9 +13,12 @@ import io.micronaut.aop.InterceptorBean
 import io.micronaut.aop.MethodInterceptor
 import io.micronaut.aop.MethodInvocationContext
 import io.micronaut.context.annotation.Requires
+import io.micronaut.messaging.annotation.MessageBody
 import io.micronaut.nats.annotation.NatsListener
 import io.micronaut.nats.annotation.Subject
+import io.micronaut.nats.exception.NatsClientException
 import io.micronaut.nats.jetstream.AbstractJetstreamTest
+import io.micronaut.nats.jetstream.annotation.JetStreamClient
 import io.micronaut.nats.jetstream.annotation.JetStreamConsumer
 import io.micronaut.nats.jetstream.annotation.JetStreamListener
 import io.micronaut.nats.jetstream.annotation.PushConsumer
@@ -23,7 +26,10 @@ import io.nats.client.Connection
 import io.nats.client.JetStreamManagement
 import io.nats.client.Subscription
 import io.nats.client.api.AckPolicy
+import io.nats.client.api.PublishAck
 import jakarta.inject.Singleton
+import reactor.core.Disposable
+import reactor.core.publisher.Mono
 import spock.util.concurrent.PollingConditions
 
 import java.lang.annotation.Retention
@@ -191,6 +197,47 @@ class NatsMetricsSpec extends AbstractJetstreamTest {
         context.close()
     }
 
+    void "each publish of a JetStream client is timed until its outcome"() {
+        given:
+        ApplicationContext context = startContext()
+        MetricsClient client = context.getBean(MetricsClient)
+        MeterRegistry registry = context.getBean(MeterRegistry)
+        Subscription silent = context.getBean(Connection).subscribe("metrics.silent")
+
+        when:
+        client.blocking("one".bytes)
+        client.future("two".bytes).get(5, TimeUnit.SECONDS)
+        client.reactive("three".bytes).block(Duration.ofSeconds(5))
+        Disposable unanswered = client.unanswered("four".bytes).subscribe()
+        assert silent.nextMessage(Duration.ofSeconds(5)) != null
+        unanswered.dispose()
+
+        then:
+        conditions.eventually {
+            assert publishTimer(registry, "blocking", "success", "none")?.count() == 1
+            assert publishTimer(registry, "future", "success", "none")?.count() == 1
+            assert publishTimer(registry, "reactive", "success", "none")?.count() == 1
+            assert publishTimer(registry, "unanswered", "failure", "CancellationException")?.count() == 1
+        }
+
+        when:
+        client.unbound("five".bytes)
+
+        then:
+        thrown(NatsClientException)
+        publishTimer(registry, "unbound", "failure", "IOException").count() == 1
+
+        cleanup:
+        context.close()
+    }
+
+    private static Timer publishTimer(MeterRegistry registry, String method, String result, String exception) {
+        return registry.find("nats.jetstream.producer.duration")
+                .tags("connection", "default", "client", "MetricsClient." + method,
+                        "result", result, "exception", exception)
+                .timer()
+    }
+
     private static byte[] quantity(int value) {
         return ByteBuffer.allocate(4).putInt(value).array()
     }
@@ -254,6 +301,26 @@ class NatsMetricsSpec extends AbstractJetstreamTest {
                 }
             }
         }
+    }
+
+    @JetStreamClient
+    @Requires(property = "spec.name", value = "NatsMetricsSpec")
+    static interface MetricsClient {
+
+        @Subject("subject.published")
+        PublishAck blocking(@MessageBody byte[] data)
+
+        @Subject("subject.published")
+        CompletableFuture<PublishAck> future(@MessageBody byte[] data)
+
+        @Subject("subject.published")
+        Mono<PublishAck> reactive(@MessageBody byte[] data)
+
+        @Subject("metrics.silent")
+        Mono<PublishAck> unanswered(@MessageBody byte[] data)
+
+        @Subject("metrics.unbound")
+        PublishAck unbound(@MessageBody byte[] data)
     }
 
     @Around

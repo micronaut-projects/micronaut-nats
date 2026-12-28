@@ -93,6 +93,15 @@ public final class NatsObservers {
         return start(observer -> observer.jetStreamListener(connection, stream, consumer, listener));
     }
 
+    /**
+     * @param connection The name of the connection
+     * @param client     The client method
+     * @return The observation of a message which a {@code @JetStreamClient} method is about to publish
+     */
+    public NatsObservation jetStreamPublish(String connection, String client) {
+        return start(observer -> observer.jetStreamPublish(connection, client));
+    }
+
     private NatsObservation start(Function<NatsObserver, NatsObservation> start) {
         if (observers.isEmpty()) {
             return UNOBSERVED;

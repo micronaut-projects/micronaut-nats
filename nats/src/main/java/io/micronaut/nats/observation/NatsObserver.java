@@ -18,7 +18,7 @@ package io.micronaut.nats.observation;
 import io.micronaut.core.annotation.Internal;
 
 /**
- * Observes the messages of the listener methods.
+ * Observes the messages of the listener methods and the publishes of the JetStream clients.
  *
  * @author Joachim Grimm
  * @since 5.2.0
@@ -42,4 +42,11 @@ public interface NatsObserver {
      * @return The observation of a message which a JetStream listener method is about to process
      */
     NatsObservation jetStreamListener(String connection, String stream, String consumer, String listener);
+
+    /**
+     * @param connection The name of the connection
+     * @param client     The client method
+     * @return The observation of a message which a {@code @JetStreamClient} method is about to publish
+     */
+    NatsObservation jetStreamPublish(String connection, String client);
 }
