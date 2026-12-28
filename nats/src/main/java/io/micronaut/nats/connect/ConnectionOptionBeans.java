@@ -19,6 +19,7 @@ import io.micronaut.context.BeanContext;
 import io.micronaut.context.BeanRegistration;
 import io.micronaut.context.Qualifier;
 import io.micronaut.context.annotation.Primary;
+import io.micronaut.context.exceptions.ConfigurationException;
 import io.micronaut.context.exceptions.NonUniqueBeanException;
 import io.micronaut.core.annotation.AnnotationUtil;
 import io.micronaut.core.annotation.Internal;
@@ -103,8 +104,7 @@ final class ConnectionOptionBeans {
         single(Argument.of(ReconnectDelayHandler.class), builder::reconnectDelayHandler);
         single(Argument.of(ServerPool.class), builder::serverPool);
         if (!isAuthenticated(configured)) {
-            single(Argument.of(AuthHandler.class), builder::authHandler);
-            single(TOKEN_SUPPLIER, builder::tokenSupplier);
+            authentication(builder);
         }
         if (!config.hasTls()) {
             single(Argument.of(SSLContextFactory.class), factory -> builder.sslContext(null).sslContextFactory(factory));
@@ -112,7 +112,27 @@ final class ConnectionOptionBeans {
     }
 
     private static boolean isAuthenticated(Options options) {
-        return options.getAuthHandler() != null || options.getUsernameChars() != null || options.getTokenChars() != null;
+        return options.getAuthHandler() != null || options.getUsernameChars() != null || options.getTokenChars() != null
+            || options.getNatsServerUris().stream().anyMatch(uri -> uri.getConnectUserInfo() != null);
+    }
+
+    /**
+     * Registers either a token supplier or an authentication handler: a connection with both would send the
+     * credentials of both to the server. A token supplier is always named, so it is preferred to a handler without a
+     * name.
+     */
+    private void authentication(Options.Builder builder) {
+        BeanDefinition<Supplier<char[]>> tokenSupplier = select(TOKEN_SUPPLIER);
+        BeanDefinition<AuthHandler> authHandler = select(Argument.of(AuthHandler.class));
+        if (tokenSupplier != null && authHandler != null && nameOf(authHandler) != null) {
+            throw new ConfigurationException("The NATS connection '" + config.getName()
+                + "' has both an AuthHandler and a token supplier bean of its name");
+        }
+        if (tokenSupplier != null) {
+            builder.tokenSupplier(beanContext.getBean(tokenSupplier));
+        } else if (authHandler != null) {
+            builder.authHandler(beanContext.getBean(authHandler));
+        }
     }
 
     private <T> void combined(Class<T> type, Function<List<T>, T> composite, Consumer<T> option) {
@@ -133,6 +153,13 @@ final class ConnectionOptionBeans {
     }
 
     private <T> void single(Argument<T> type, Consumer<T> option) {
+        BeanDefinition<T> definition = select(type);
+        if (definition != null) {
+            option.accept(beanContext.getBean(definition));
+        }
+    }
+
+    private <T> @Nullable BeanDefinition<T> select(Argument<T> type) {
         List<BeanDefinition<T>> named = new ArrayList<>();
         List<BeanDefinition<T>> unnamed = new ArrayList<>();
         for (BeanDefinition<T> definition : definitionsOf(beanContext, type)) {
@@ -144,9 +171,7 @@ final class ConnectionOptionBeans {
             }
         }
         List<BeanDefinition<T>> candidates = named.isEmpty() ? unnamed : named;
-        if (!candidates.isEmpty()) {
-            option.accept(beanContext.getBean(selectOne(type, candidates)));
-        }
+        return candidates.isEmpty() ? null : selectOne(type, candidates);
     }
 
     private static <T> BeanDefinition<T> selectOne(Argument<T> type, List<BeanDefinition<T>> candidates) {

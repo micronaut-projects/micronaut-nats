@@ -72,6 +72,8 @@ class ConnectionOptionBeansSpec extends AbstractNatsTest {
         ApplicationContext context = ApplicationContext.run([
                 "spec.name"                    : "ConnectionOptionBeansSpec.security",
                 "nats.default.addresses"       : ["nats://localhost:4222"],
+                "nats.url.addresses"           : ["nats://user:pass@localhost:4222"],
+                "nats.supplier.addresses"      : ["nats://localhost:4222"],
                 "nats.nkey.addresses"          : ["nats://localhost:4222"],
                 "nats.nkey.nkey-seed"          : new String(nkey.seed),
                 "nats.nkey.jwt"                : "a.b.c",
@@ -81,6 +83,8 @@ class ConnectionOptionBeansSpec extends AbstractNatsTest {
         when:
         Options beans = optionsOf(context, "default")
         Options configured = optionsOf(context, "nkey")
+        Options url = optionsOf(context, "url")
+        Options supplier = optionsOf(context, "supplier")
 
         then:
         beans.authHandler.is(context.getBean(AuthHandler))
@@ -88,6 +92,11 @@ class ConnectionOptionBeansSpec extends AbstractNatsTest {
         new String(configured.authHandler.ID) == new String(nkey.publicKey)
         new String(configured.authHandler.JWT) == "a.b.c"
         !configured.sslContext.is(context.getBean(TestSslContextFactory).sslContext)
+        url.authHandler == null
+
+        and: "a named token supplier is used instead of an authentication handler without a name"
+        new String(supplier.tokenChars) == "secret"
+        supplier.authHandler == null
 
         cleanup:
         context.close()
@@ -188,6 +197,15 @@ class ConnectionOptionBeansSpec extends AbstractNatsTest {
         @Override
         Duration getWaitTime(long totalTries) {
             return Duration.ofSeconds(seconds)
+        }
+    }
+
+    @Singleton
+    @Named("supplier")
+    @Requires(property = "spec.name", value = "ConnectionOptionBeansSpec.security")
+    static class NamedToken extends Token {
+        NamedToken() {
+            token = "secret"
         }
     }
 
