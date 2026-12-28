@@ -60,7 +60,7 @@ final class JetStreamConsumerState {
         this.dispatcher = dispatcher;
         this.results = results;
         this.drain = new DispatcherDrain(connection, dispatcher, blockingExecutor, consumer.describe(),
-            this::stopConsuming, this::close);
+            this::stopConsuming, this::close, results);
     }
 
     void start(ConsumeOptions options, MessageHandler handler) throws IOException, JetStreamApiException {

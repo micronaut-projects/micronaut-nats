@@ -41,7 +41,8 @@ import java.util.function.LongSupplier;
 
 /**
  * Drains the dispatcher of a consumer: it stops receiving messages, the buffered ones are handled for a limited time,
- * and what the handlers published is flushed. The connection stays open.
+ * and what the handlers published is flushed. The connection stays open. When the time is up, the remaining messages are
+ * dropped and the waits for the results of the handlers end, also on threads that jnats does not interrupt.
  * <p>
  * Draining and flushing both send a ping, and the client reconnects when too many are unanswered, so the drains of a
  * connection take turns for these.
@@ -63,6 +64,7 @@ public final class DispatcherDrain {
     private final Runnable stopConsuming;
     private final Runnable closeConsumer;
     private final @Nullable LongSupplier delivered;
+    private final ListenerResults results;
     private final AtomicLong handled = new AtomicLong();
     private final AtomicInteger active = new AtomicInteger();
     private final AtomicBoolean draining = new AtomicBoolean();
@@ -82,13 +84,15 @@ public final class DispatcherDrain {
      * @param description      The description of the consumer, for the logs
      * @param delivered        The number of messages delivered so far to the counting handler, without those for other
      *                         handlers of the dispatcher
+     * @param results          The results that the handler waits for, closed when the drain takes longer than its limit
      * @since 5.2.0
      */
     public DispatcherDrain(Connection connection,
                            Dispatcher dispatcher,
                            Executor blockingExecutor,
                            String description,
-                           LongSupplier delivered) {
+                           LongSupplier delivered,
+                           ListenerResults results) {
         this.connection = connection;
         this.dispatcher = dispatcher;
         this.blockingExecutor = blockingExecutor;
@@ -96,6 +100,7 @@ public final class DispatcherDrain {
         this.stopConsuming = () -> { };
         this.closeConsumer = this::closeDispatcher;
         this.delivered = delivered;
+        this.results = results;
     }
 
     /**
@@ -109,6 +114,7 @@ public final class DispatcherDrain {
      * @param description      The description of the consumer, for the logs
      * @param stopConsuming    Stops requesting messages before the dispatcher is drained
      * @param closeConsumer    Closes the consumer at once, the dispatcher included
+     * @param results          The results that the handler waits for, closed when the drain takes longer than its limit
      * @since 5.2.0
      */
     public DispatcherDrain(Connection connection,
@@ -116,7 +122,8 @@ public final class DispatcherDrain {
                            Executor blockingExecutor,
                            String description,
                            Runnable stopConsuming,
-                           Runnable closeConsumer) {
+                           Runnable closeConsumer,
+                           ListenerResults results) {
         this.connection = connection;
         this.dispatcher = dispatcher;
         this.blockingExecutor = blockingExecutor;
@@ -124,6 +131,7 @@ public final class DispatcherDrain {
         this.stopConsuming = stopConsuming;
         this.closeConsumer = closeConsumer;
         this.delivered = null;
+        this.results = results;
     }
 
     /**
@@ -150,6 +158,7 @@ public final class DispatcherDrain {
             if (connection.getStatus() == Connection.Status.CONNECTED && limit.isPositive() && dispatcher.isActive()) {
                 deadline = System.nanoTime() + limit.toNanos();
                 submit(blockingExecutor, this::drainQueue, this::closeWithoutDraining);
+                closeResultsUnlessDrainedWithin(limit);
             } else {
                 closeWithoutDraining();
             }
@@ -192,6 +201,20 @@ public final class DispatcherDrain {
             active.decrementAndGet();
             completeWhenIdle();
         }
+    }
+
+    private void closeResultsUnlessDrainedWithin(Duration limit) {
+        drained.copy()
+            .orTimeout(limit.toNanos(), TimeUnit.NANOSECONDS)
+            .exceptionally(timeout -> {
+                closeResults();
+                return null;
+            });
+    }
+
+    private void closeResults() {
+        closed = true;
+        submit(blockingExecutor, results::close, results::close);
     }
 
     private long unfinished() {
@@ -270,6 +293,7 @@ public final class DispatcherDrain {
 
     private void closeWithoutDraining() {
         closeConsumer.run();
+        closeResults();
         completeDrain();
     }
 

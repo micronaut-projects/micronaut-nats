@@ -24,6 +24,7 @@ import io.micronaut.nats.exception.NatsListenerException
 import io.micronaut.nats.exception.NatsListenerExceptionHandler
 import io.micronaut.nats.intercept.NatsConsumerAdvice
 import io.micronaut.nats.serdes.NatsMessageSerDes
+import io.micronaut.runtime.graceful.GracefulShutdownManager
 import io.nats.client.Connection
 import io.nats.client.Message
 import io.reactivex.rxjava3.core.Completable
@@ -43,6 +44,7 @@ import java.util.concurrent.CompletableFuture
 import java.util.concurrent.CompletionStage
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.Flow
+import java.util.concurrent.TimeUnit
 
 class AsyncListenerSpec extends AbstractNatsTest {
 
@@ -154,6 +156,36 @@ class AsyncListenerSpec extends AbstractNatsTest {
 
         where: "it emits nothing, or keeps emitting on the thread that subscribes"
         subject << ["async-endless", "async-repeating"]
+    }
+
+    void "a graceful shutdown with a grace period of #gracePeriod cancels a publisher which is not done by its end and runs on an executor"() {
+        given:
+        ApplicationContext context = startContext("nats.default.use-dispatcher-with-executor": true,
+            "micronaut.lifecycle.graceful-shutdown.grace-period": gracePeriod)
+        AsyncConsumer consumer = context.getBean(AsyncConsumer)
+
+        when:
+        context.getBean(Connection).publish("async-endless", bytes("abc"))
+
+        then:
+        conditions.eventually {
+            assert consumer.endless == ["subscribed"]
+        }
+
+        when:
+        context.getBean(GracefulShutdownManager).shutdownGracefully().toCompletableFuture().get(10, TimeUnit.SECONDS)
+
+        then:
+        conditions.eventually {
+            assert consumer.endless == ["subscribed", "cancelled"]
+        }
+        context.running
+
+        cleanup:
+        context.close()
+
+        where:
+        gracePeriod << ["1s", "0s"]
     }
 
     void "a listener whose result has no value does not reply"() {
