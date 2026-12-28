@@ -17,7 +17,7 @@ ann:nats.jetstream.annotation.PushConsumer[], the `queue` of ann:nats.jetstream.
 |No equivalent, the client controls the flow by pulling
 
 |`PushConsumerRegistry`, `PullConsumerRegistry`
-|An injected `ConsumerContext`, or api:nats.jetstream.JetStreamConsumerRegistry[]
+|An injected `ConsumerContext`, or `OrderedConsumerContext` for a consumer with `ordered: true`. For durable consumers also api:nats.jetstream.JetStreamConsumerRegistry[]
 |===
 
 For example, this listener:
@@ -83,11 +83,13 @@ nats:
               deliver-policy: by_start_sequence
               start-sequence: 1235
 ----
-. Start the application, and delete the old consumer. On a stream with the retention `interest`, messages are kept for as long as the old consumer exists.
+. Start the application, check that the new consumer covers the same subjects, and delete the old consumer. On a stream with the retention `interest`, a message is kept until every consumer interested in it has acknowledged it, so an old consumer which is not deleted holds messages back. The limits of the stream for age, size and number of messages still apply, and can remove messages which are not processed yet.
 
 Messages after the acknowledgement floor which the old consumer had already acknowledged out of order are delivered again. Keep both settings afterwards, as the server rejects a change of the deliver policy and of the start sequence of an existing consumer.
 
-A stream with the retention `workqueue` only accepts consumers with the deliver policy `all`, and no two consumers for the same subject. Stop the instances, delete the old consumer, and start the application with the new consumer without a start sequence. The stream only contains messages which are not acknowledged yet, so none is processed again.
+A stream with the retention `workqueue` only accepts consumers with the deliver policy `all`, and no two consumers for the same subject. Stop the instances, delete the old consumer, and start the application with the new consumer without a start sequence. The new consumer receives the messages which are still in the stream, as acknowledged messages are removed from it.
+
+In all cases a message can be processed twice, for example when the old listener processed it but stopped before the server received the acknowledgement. Make the listener idempotent, or deduplicate its side effects.
 
 === Failed messages are redelivered
 
