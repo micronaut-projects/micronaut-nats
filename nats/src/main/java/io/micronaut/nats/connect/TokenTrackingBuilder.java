@@ -43,7 +43,8 @@ final class TokenTrackingBuilder extends Options.Builder {
     @Override
     public Options.Builder properties(Properties props) {
         super.properties(props);
-        token |= props.containsKey(Options.PROP_TOKEN) || props.containsKey(Options.PROP_TOKEN_SUPPLIER);
+        token |= Options.getPropertyValue(props, Options.PROP_TOKEN) != null
+            || Options.getPropertyValue(props, Options.PROP_TOKEN_SUPPLIER) != null;
         return this;
     }
 

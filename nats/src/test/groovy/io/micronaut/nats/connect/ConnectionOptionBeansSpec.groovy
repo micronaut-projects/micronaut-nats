@@ -4,8 +4,10 @@ import io.micronaut.context.ApplicationContext
 import io.micronaut.context.annotation.EachBean
 import io.micronaut.context.annotation.Factory
 import io.micronaut.context.annotation.Parameter
+import io.micronaut.context.annotation.Primary
 import io.micronaut.context.annotation.Requires
 import io.micronaut.context.exceptions.ConfigurationException
+import io.micronaut.context.exceptions.NonUniqueBeanException
 import io.micronaut.core.annotation.Order
 import io.micronaut.inject.qualifiers.Qualifiers
 import io.micronaut.nats.AbstractNatsTest
@@ -131,6 +133,64 @@ class ConnectionOptionBeansSpec extends AbstractNatsTest {
         context.close()
     }
 
+    void "a token in the properties of the builder is preferred to a configured token supplier"() {
+        given:
+        ApplicationContext context = ApplicationContext.run([
+                "spec.name"                  : "ConnectionOptionBeansSpec.security",
+                "nats.default.addresses"     : ["nats://localhost:4222"],
+                "nats.default.token-supplier": "nats-token",
+        ], "test")
+        context.getBean(NatsConnectionFactoryConfig).builder.properties(properties)
+
+        when:
+        Options options = optionsOf(context, "default")
+
+        then:
+        new String(options.tokenChars) == "from-properties"
+
+        cleanup:
+        context.close()
+
+        where:
+        properties << [
+                propertiesOf("io.nats.client.token", "from-properties"),
+                propertiesOf("token", "from-properties"),
+                propertiesOf("token.supplier", PropertiesToken.name),
+                new Properties(propertiesOf("io.nats.client.token", "from-properties")),
+        ]
+    }
+
+    void "of several token suppliers with the configured name the primary one is used"() {
+        given:
+        ApplicationContext context = ApplicationContext.run([
+                "spec.name"                  : "ConnectionOptionBeansSpec.suppliers",
+                "primary-supplier"           : primary,
+                "nats.default.addresses"     : ["nats://localhost:4222"],
+                "nats.default.token-supplier": "nats-token",
+        ], "test")
+
+        when:
+        String token = null
+        Throwable failure = null
+        try {
+            token = new String(optionsOf(context, "default").tokenChars)
+        } catch (NonUniqueBeanException e) {
+            failure = e
+        }
+
+        then:
+        token == expected
+        (failure == null) == primary
+
+        cleanup:
+        context.close()
+
+        where:
+        primary | expected
+        true    | "primary"
+        false   | null
+    }
+
     void "connections do not share a server pool"() {
         given:
         ApplicationContext context = ApplicationContext.run([
@@ -199,6 +259,12 @@ class ConnectionOptionBeansSpec extends AbstractNatsTest {
         Options.Builder builder = config.toOptionsBuilder()
         new ConnectionOptionBeans(context, config).applyTo(builder)
         return builder.build()
+    }
+
+    private static Properties propertiesOf(String key, String value) {
+        Properties properties = new Properties()
+        properties.setProperty(key, value)
+        return properties
     }
 
     @Singleton
@@ -303,6 +369,37 @@ class ConnectionOptionBeansSpec extends AbstractNatsTest {
     static class NamedToken extends Token {
         NamedToken() {
             token = "secret"
+        }
+    }
+
+    static class PropertiesToken extends Token {
+        PropertiesToken() {
+            token = "from-properties"
+        }
+    }
+
+    @Factory
+    @Requires(property = "spec.name", value = "ConnectionOptionBeansSpec.suppliers")
+    static class Suppliers {
+
+        @Singleton
+        @Named("nats-token")
+        Supplier<char[]> first() {
+            return new Token(token: "first")
+        }
+
+        @Singleton
+        @Primary
+        @Named("nats-token")
+        @Requires(property = "primary-supplier", value = "true")
+        Supplier<char[]> primary() {
+            return new Token(token: "primary")
+        }
+
+        @Singleton
+        @Named("nats-token")
+        Supplier<char[]> last() {
+            return new Token(token: "last")
         }
     }
 

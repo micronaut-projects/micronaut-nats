@@ -154,11 +154,14 @@ final class ConnectionOptionBeans {
      * only the one its configuration names.
      */
     private BeanDefinition<Supplier<char[]>> tokenSupplierOf(String name) {
-        return definitionsOf(beanContext, TOKEN_SUPPLIER).stream()
+        List<BeanDefinition<Supplier<char[]>>> candidates = definitionsOf(beanContext, TOKEN_SUPPLIER).stream()
             .filter(definition -> suppliesCharacters(definition) && name.equals(nameOf(definition)))
-            .findFirst()
-            .orElseThrow(() -> new ConfigurationException("The token supplier '" + name + "' of the NATS connection '"
-                + config.getName() + "' is not a bean of type Supplier<char[]>"));
+            .toList();
+        if (candidates.isEmpty()) {
+            throw new ConfigurationException("The token supplier '" + name + "' of the NATS connection '"
+                + config.getName() + "' is not a bean of type Supplier<char[]>");
+        }
+        return selectOne(TOKEN_SUPPLIER, candidates);
     }
 
     /**
