@@ -82,15 +82,9 @@ public final class ListenerResults implements AutoCloseable {
         if (!Publishers.isConvertibleToPublisher(returnedValue)) {
             return returnedValue;
         }
-        CompletableFuture<Object> first = Flux.from(Publishers.convertToPublisher(conversionService, returnedValue))
-            .reduce((item, next) -> item)
-            .toFuture();
-        try {
-            return get(first);
-        } catch (StoppedException e) {
-            first.cancel(true);
-            throw e;
-        }
+        Publisher<Object> publisher = Publishers.convertToPublisher(conversionService, returnedValue);
+        CompletableFuture<Object> first = new CompletableFuture<>();
+        return get(first, () -> subscribe(publisher, first));
     }
 
     /**
@@ -121,14 +115,27 @@ public final class ListenerResults implements AutoCloseable {
 
     @SuppressWarnings("java:S112")
     private @Nullable Object get(CompletableFuture<?> future) throws Exception {
-        CompletableFuture<?> result = future.copy();
+        return get(future.copy(), () -> { });
+    }
+
+    /**
+     * @param result Completed with the result of the listener, or with a {@link StoppedException}
+     * @param start  Starts what completes the result. It can block until the listener is done, so the result is
+     *               registered before it runs.
+     */
+    @SuppressWarnings("java:S112")
+    private @Nullable Object get(CompletableFuture<?> result, Runnable start) throws Exception {
         pending.add(result);
         if (closed) {
             stop(result);
         }
         try {
+            if (!result.isDone()) {
+                start.run();
+            }
             return result.get();
         } catch (InterruptedException e) {
+            stop(result);
             throw new StoppedException();
         } catch (ExecutionException e) {
             Throwable cause = e.getCause();
@@ -139,6 +146,17 @@ public final class ListenerResults implements AutoCloseable {
         } finally {
             pending.remove(result);
         }
+    }
+
+    private static void subscribe(Publisher<Object> publisher, CompletableFuture<Object> first) {
+        Flux.from(publisher)
+            .reduce((item, next) -> item)
+            .doOnSubscribe(subscription -> first.whenComplete((item, failure) -> {
+                if (failure instanceof StoppedException) {
+                    subscription.cancel();
+                }
+            }))
+            .subscribe(first::complete, first::completeExceptionally, () -> first.complete(null));
     }
 
     private static void stop(CompletableFuture<?> result) {

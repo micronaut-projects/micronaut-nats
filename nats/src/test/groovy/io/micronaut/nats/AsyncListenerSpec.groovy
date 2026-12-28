@@ -123,7 +123,7 @@ class AsyncListenerSpec extends AbstractNatsTest {
         "async-flow"   || "ABC"
     }
 
-    void "closing the consumers cancels the publisher of a listener that runs on an executor"() {
+    void "closing the consumers cancels the publisher of #subject, which runs on an executor"() {
         given:
         ApplicationContext context = startContext("nats.default.use-dispatcher-with-executor": true)
         Connection connection = context.getBean(Connection)
@@ -131,7 +131,7 @@ class AsyncListenerSpec extends AbstractNatsTest {
         assert connection.options.useDispatcherWithExecutor()
 
         when:
-        connection.publish("async-endless", bytes("abc"))
+        connection.publish(subject, bytes("abc"))
 
         then:
         conditions.eventually {
@@ -150,6 +150,9 @@ class AsyncListenerSpec extends AbstractNatsTest {
 
         cleanup:
         context.close()
+
+        where: "it emits nothing, or keeps emitting on the thread that subscribes"
+        subject << ["async-endless", "async-repeating"]
     }
 
     void "a listener whose result has no value does not reply"() {
@@ -325,6 +328,13 @@ class AsyncListenerSpec extends AbstractNatsTest {
         @Subject("async-endless")
         Flux<String> endless(String data) {
             return Flux.<String> never()
+                    .doOnSubscribe { endless.add("subscribed") }
+                    .doOnCancel { endless.add("cancelled") }
+        }
+
+        @Subject("async-repeating")
+        Flux<String> repeating(String data) {
+            return Flux.just(data).repeat()
                     .doOnSubscribe { endless.add("subscribed") }
                     .doOnCancel { endless.add("cancelled") }
         }
