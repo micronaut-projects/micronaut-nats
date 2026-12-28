@@ -34,6 +34,14 @@ A `@Subject` argument of a `@NatsListener` or `@JetStreamListener` method, or of
 
 ann:nats.jetstream.annotation.MessageTtl[] sets a TTL for the messages of a `@JetStreamClient`, see <<js_producer, Producer>>. It needs server 2.11 and a stream with `allow-message-ttl`.
 
+=== Configuration options
+
+* All options of the jnats `Options.Builder` that can be converted from a configuration value can be set underneath a connection, and a key store can be configured for mutual TLS, see <<config, Configuring the connection>>.
+* Streams support mirrors, sources, subject transforms, republish, placement, consumer limits, compression and metadata, see <<configuration, Stream configuration>>.
+* Key/value buckets support mirrors, sources, republish, placement, compression and metadata, see <<kv_configuration, Key/Value configuration>>.
+* Object stores support placement, compression and metadata, see <<os_configuration, Object Store configuration>>.
+* `@PushConsumer` supports several `filterSubjects`. The single valued `filterSubject` is deprecated.
+
 === Changed behaviour
 
 * Exceptions thrown by a `@NatsListener` method, or while its reply is sent, are passed to the `NatsListenerExceptionHandler`. Before, they bypassed it.
