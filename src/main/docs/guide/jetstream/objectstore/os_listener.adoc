@@ -1,0 +1,54 @@
+Annotate a method with ann:nats.jetstream.annotation.ObjectStoreListener[] to watch the objects of a bucket. The annotation is on the method only, so the class needs its own scope such as `@Singleton`, as with `@Scheduled`.
+
+snippet::io.micronaut.nats.docs.jetstream.os.UploadListener[tags="imports,clazz", indent=0, project-base="docs-examples/example"]
+
+<1> The bucket to watch.
+<2> The only parameter is the link:{apinats}/io/nats/client/api/ObjectInfo.html[ObjectInfo]. It holds the metadata of the object, not its content.
+
+.@ObjectStoreListener attributes
+|===
+|Attribute |Meaning
+
+|`value` / `bucket`
+|The bucket name, required. Placeholders can be used.
+
+|`options`
+|The link:{apinats}/io/nats/client/api/ObjectStoreWatchOption.html[watch options].
+
+|`connection`
+|The connection name.
+|===
+
+*Startup*
+
+The configured buckets are created first, then the watch starts. By default it delivers the latest information of every object, then each change. Every application instance receives every change, there is no queue group.
+
+The application fails to start if:
+
+* the bucket does not exist, or the connection has no JetStream configuration
+* `UPDATES_ONLY` and `INCLUDE_HISTORY` are combined
+* the method does not have exactly one parameter of type `ObjectInfo`
+
+*Deletes*
+
+The method is called for a deleted object with `isDeleted()` returning `true`, unless `IGNORE_DELETE` is set.
+
+*Errors*
+
+An error is passed to an api:nats.jetstream.exception.ObjectStoreListenerExceptionHandler[] as a api:nats.jetstream.exception.ObjectStoreListenerException[], which carries the `ObjectInfo`. A listener bean that implements the handler handles its own errors, otherwise the default handler logs them.
+
+A class can implement only one of api:nats.jetstream.exception.KeyValueListenerExceptionHandler[] and api:nats.jetstream.exception.ObjectStoreListenerExceptionHandler[], so put Key-Value and Object Store listeners that handle their own errors in separate classes.
+
+WARNING: A failed entry is not redelivered, watches have no acknowledgement.
+
+*Threads and shutdown*
+
+Each method is called on the thread of its watch, one object at a time and in order. A returned `CompletionStage` is awaited before the next object. With `use-dispatcher-with-executor` enabled on the connection, the calls run on an executor instead, and objects of one method can be processed concurrently.
+
+The watches end when the application stops. A listener that is still waiting for a `CompletionStage` is interrupted, and the exception handler receives an `InterruptedException`.
+
+With `UPDATES_ONLY`, changes made while the application is down are missed. The same applies to a connection loss of more than about 15 seconds if the listener has not received any entry since it started. Once it has received one, it continues after the last entry.
+
+*Registry*
+
+The api:nats.jetstream.ObjectStoreListenerRegistry[] returns the watched buckets and the watch subscriptions of a bucket, which can be unsubscribed.

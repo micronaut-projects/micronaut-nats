@@ -30,6 +30,7 @@ import io.micronaut.nats.jetstream.intercept.JetStreamConsumerAdvice;
 import io.micronaut.nats.jetstream.intercept.JetStreamIntroductionAdvice;
 import io.micronaut.nats.jetstream.intercept.JetStreamPushConsumerAdvice;
 import io.micronaut.nats.jetstream.intercept.KeyValueListenerAdvice;
+import io.micronaut.nats.jetstream.intercept.ObjectStoreListenerAdvice;
 import io.micronaut.nats.service.NatsServiceProcessor;
 import io.nats.client.Connection;
 import io.nats.client.ConsumerContext;
@@ -92,7 +93,7 @@ final class DevelopmentConnectionReconnector {
         ObjectStoreManagement.class, ConsumerContext.class, OrderedConsumerContext.class, Discovery.class,
         NatsIntroductionAdvice.class, NatsServiceIntroductionAdvice.class, JetStreamIntroductionAdvice.class,
         NatsConsumerAdvice.class, JetStreamPushConsumerAdvice.class, JetStreamConsumerAdvice.class,
-        NatsServiceProcessor.class, KeyValueListenerAdvice.class);
+        NatsServiceProcessor.class, KeyValueListenerAdvice.class, ObjectStoreListenerAdvice.class);
 
     /**
      * @param beanContext The context

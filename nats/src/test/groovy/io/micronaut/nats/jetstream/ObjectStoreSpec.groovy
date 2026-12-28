@@ -5,6 +5,7 @@ import io.micronaut.context.annotation.Requires
 import io.micronaut.inject.qualifiers.Qualifiers
 import io.micronaut.nats.annotation.NatsConnection
 import io.micronaut.nats.jetstream.annotation.ObjectStore
+import io.micronaut.nats.jetstream.annotation.ObjectStoreListener
 import io.nats.client.JetStreamApiException
 import io.nats.client.ObjectStoreManagement
 import io.nats.client.api.ObjectInfo
@@ -12,6 +13,10 @@ import io.nats.client.api.ObjectMeta
 import io.nats.client.api.ObjectStoreStatus
 import jakarta.inject.Inject
 import jakarta.inject.Singleton
+import spock.lang.Unroll
+import spock.util.concurrent.PollingConditions
+
+import java.util.concurrent.CopyOnWriteArrayList
 
 class ObjectStoreSpec extends AbstractJetstreamTest {
 
@@ -115,6 +120,78 @@ class ObjectStoreSpec extends AbstractJetstreamTest {
         applicationContext.close()
     }
 
+    void "a listener receives stored and deleted objects"() {
+        given:
+        ApplicationContext applicationContext = startContext([listener: "objects"])
+        io.nats.client.ObjectStore os = applicationContext.getBean(ObjectStoreHolder).objectStore
+        ObjectsListener listener = applicationContext.getBean(ObjectsListener)
+        PollingConditions conditions = new PollingConditions(timeout: 5)
+
+        when:
+        os.put("my-file", "Byte Value 1".getBytes())
+
+        then:
+        conditions.eventually {
+            listener.objects == [["my-file", false]]
+        }
+
+        when:
+        os.delete("my-file")
+
+        then:
+        conditions.eventually {
+            listener.objects == [["my-file", false], ["my-file", true]]
+        }
+        applicationContext.getBean(ObjectStoreListenerRegistry).buckets == ["examplestore"] as Set
+
+        cleanup:
+        applicationContext.close()
+    }
+
+    @Unroll
+    void "startup fails for a listener with #problem"() {
+        when:
+        startContext([listener: problem])
+
+        then:
+        Exception e = thrown()
+        e.message.contains(message)
+
+        where:
+        problem              | message
+        "an extra parameter" | "it must have exactly one parameter of type ObjectInfo"
+        "no bucket"          | "the bucket is missing"
+    }
+
+    @Requires(property = 'spec.name', value = 'ObjectStoreSpec')
+    @Requires(property = 'listener', value = 'objects')
+    @Singleton
+    static class ObjectsListener {
+        List<List<Object>> objects = new CopyOnWriteArrayList<>()
+
+        @ObjectStoreListener("examplestore")
+        void onObject(ObjectInfo info) {
+            objects.add([info.objectName, info.deleted])
+        }
+    }
+
+    @Requires(property = 'spec.name', value = 'ObjectStoreSpec')
+    @Requires(property = 'listener', value = 'an extra parameter')
+    @Singleton
+    static class ExtraParameterListener {
+        @ObjectStoreListener("examplestore")
+        void onObject(ObjectInfo info, String name) {
+        }
+    }
+
+    @Requires(property = 'spec.name', value = 'ObjectStoreSpec')
+    @Requires(property = 'listener', value = 'no bucket')
+    @Singleton
+    static class NoBucketListener {
+        @ObjectStoreListener
+        void onObject(ObjectInfo info) {
+        }
+    }
 
     @Requires(property = 'spec.name', value = 'ObjectStoreSpec')
     @Singleton

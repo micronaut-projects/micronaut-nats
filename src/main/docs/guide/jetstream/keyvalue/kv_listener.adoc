@@ -68,6 +68,8 @@ An empty value for a parameter that is not nullable is an error. A `byte[]` para
 
 An error is passed to an api:nats.jetstream.exception.KeyValueListenerExceptionHandler[] as a api:nats.jetstream.exception.KeyValueListenerException[], which carries the entry. A listener bean that implements the handler handles its own errors, otherwise the default handler logs them.
 
+A class can implement only one of api:nats.jetstream.exception.KeyValueListenerExceptionHandler[] and api:nats.jetstream.exception.ObjectStoreListenerExceptionHandler[], so put Key-Value and Object Store listeners that handle their own errors in separate classes.
+
 WARNING: A failed entry is not redelivered, watches have no acknowledgement.
 
 *Threads and shutdown*

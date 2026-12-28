@@ -14,6 +14,9 @@ import java.io.IOException;
 import java.security.NoSuchAlgorithmException;
 import java.util.Map;
 
+import static java.util.concurrent.TimeUnit.SECONDS;
+import static org.awaitility.Awaitility.await;
+
 @MicronautTest
 @Property(name = "spec.name", value = "ObjectStoreTest")
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
@@ -24,6 +27,14 @@ class ObjectStoreTest implements TestPropertyProvider {
         objectStoreHolder.put("test", new ByteArrayInputStream("myvalue".getBytes()));
 
         Assertions.assertNotNull(objectStoreHolder.store.getInfo("test"));
+    }
+
+    @Test
+    void listenerTest(ObjectStoreHolder objectStoreHolder, UploadListener uploadListener)
+        throws JetStreamApiException, IOException, NoSuchAlgorithmException {
+        objectStoreHolder.put("upload.txt", new ByteArrayInputStream("content".getBytes()));
+
+        await().atMost(10, SECONDS).until(() -> uploadListener.uploads.contains("upload.txt"));
     }
 
     @Override

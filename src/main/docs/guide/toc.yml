@@ -51,5 +51,6 @@ jetstream:
     title: Object Store (Experimental)
     os_configuration: Configuration
     os_usage: Usage
+    os_listener: Listener methods
 graalvm: GraalVM Support
 repository: Repository
