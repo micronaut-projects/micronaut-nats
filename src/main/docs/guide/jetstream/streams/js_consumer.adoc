@@ -16,6 +16,6 @@ A listener method can declare an argument of type `NatsAcknowledgement` to contr
 * `inProgress()` resets the ack wait timer for messages that take longer to process than the configured ack wait.
 * `ackSync(Duration)` acknowledges the message and waits for the server to confirm it. Call it instead of `ack()`, not after it: on a message that was already acknowledged with `ack()`, `nack()`, `nackWithDelay(Duration)` or `term()` it returns immediately without a confirmation from the server.
 
-On core NATS messages these operations do nothing.
+On core NATS messages these operations do nothing. An own implementation of `NatsAcknowledgement` has to override `term()`, `inProgress()` and `ackSync(Duration)`, which otherwise throw an `UnsupportedOperationException`.
 
-An argument of type `io.nats.client.impl.NatsJetStreamMetaData` provides the delivery metadata of the message, such as `deliveredCount()`, the stream and consumer names and sequences. It is only available for JetStream messages.
+An argument of type `io.nats.client.impl.NatsJetStreamMetaData` provides the delivery metadata of the message, such as `deliveredCount()`, the stream and consumer names and sequences. It is only available for JetStream messages. A core `@NatsListener` method that declares it is not invoked, the exception handler is called instead.

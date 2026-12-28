@@ -21,3 +21,26 @@ Each connection has a `Discovery` bean, which finds the NATS services, see <<ser
 An interface annotated with `@NatsServiceClient` calls a NATS service: its `@NatsEndpoint` methods wait for the reply, and an error reply is thrown as a `NatsServiceErrorException`, see <<serviceClient, Calling a service>>.
 
 A `@Subject` argument of a `@NatsListener` or `@JetStreamListener` method, or of an endpoint, is now the subject of the message. Before, it was bound from the body.
+
+=== JetStream consumers
+
+* Consumers can be declared underneath their stream, see <<configuration, Consumers>>. They are created or updated at startup, so an application that declares consumers connects at startup, and fails to start when the server can not be reached.
+* Methods annotated with ann:nats.jetstream.annotation.JetStreamConsumer[] consume from such a consumer, see <<jetstreamconsumer, Listener methods>>. The annotation also injects a `ConsumerContext` or `OrderedConsumerContext`.
+* api:nats.jetstream.JetStreamConsumerRegistry[] gives access to the consumers, and can `pause` (server 2.11), `resume` and `reset` (server 2.14) them.
+* api:nats.jetstream.bind.NatsAcknowledgement[] has the new methods `term`, `inProgress` and `ackSync`. They throw an `UnsupportedOperationException` in custom implementations that don't override them.
+* Listener methods can declare a `NatsJetStreamMetaData` argument.
+
+=== Message TTL
+
+ann:nats.jetstream.annotation.MessageTtl[] sets a TTL for the messages of a `@JetStreamClient`, see <<js_producer, Producer>>. It needs server 2.11 and a stream with `allow-message-ttl`.
+
+=== Changed behaviour
+
+* Exceptions thrown by a `@NatsListener` method, or while its reply is sent, are passed to the `NatsListenerExceptionHandler`. Before, they bypassed it.
+* The `queue` of ann:nats.jetstream.annotation.JetStreamListener[] is used for every `@PushConsumer` method without a `queue` of its own. Before, it was ignored.
+
+=== Deprecations
+
+`@PushConsumer`, the `queue` of `@JetStreamListener`, `PushConsumerRegistry`, `PullConsumerRegistry` and `JetStreamPushConsumerAdvice` are deprecated for removal in the next major version. They keep working, but the compiler reports `removal` warnings, which fail a build with `-Werror`.
+
+When migrating, note that a consumer needs a new durable name, and that a message whose listener fails is redelivered, without a limit unless `max-deliver` is set. See <<consumermigration, the migration>>.
