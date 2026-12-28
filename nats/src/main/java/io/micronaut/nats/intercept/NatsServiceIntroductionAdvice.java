@@ -26,7 +26,6 @@ import io.micronaut.core.type.Argument;
 import io.micronaut.core.util.StringUtils;
 import io.micronaut.inject.ExecutableMethod;
 import io.micronaut.nats.exception.NatsClientException;
-import io.micronaut.nats.observation.NatsObservation;
 import io.micronaut.nats.observation.NatsObservers;
 import io.micronaut.nats.serdes.NatsMessageSerDes;
 import io.micronaut.nats.serdes.NatsMessageSerDesRegistry;
@@ -44,7 +43,6 @@ import org.jspecify.annotations.Nullable;
 import reactor.core.publisher.Mono;
 
 import java.util.Map;
-import java.util.concurrent.CancellationException;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 
@@ -157,19 +155,10 @@ public final class NatsServiceIntroductionAdvice extends AbstractIntroductionAdv
     }
 
     private Mono<Object> call(ServiceClientMethod method, Message request) {
-        return observed(method, Mono.from(RequestTimeouts.request(method.publisher(), request, method.timeout()))
-            .flatMap(reply -> result(method, reply)));
-    }
-
-    private Mono<Object> observed(ServiceClientMethod method, Mono<Object> call) {
-        return Mono.defer(() -> {
-            NatsObservation observation =
-                observers.serviceClient(method.connection(), method.service(), method.endpoint());
-            return call
-                .doOnSuccess(result -> observation.complete(null))
-                .doOnError(observation::complete)
-                .doOnCancel(() -> observation.complete(new CancellationException()));
-        });
+        Mono<Object> call = Mono.from(RequestTimeouts.request(method.publisher(), request, method.timeout()))
+            .flatMap(reply -> result(method, reply));
+        return NatsObservers.observed(call,
+            () -> observers.serviceClient(method.connection(), method.service(), method.endpoint()));
     }
 
     private Mono<Object> result(ServiceClientMethod method, Message reply) {
