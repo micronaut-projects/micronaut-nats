@@ -1,8 +1,11 @@
 package io.micronaut.nats.rpc
 
 import io.micronaut.context.ApplicationContext
+import io.micronaut.context.annotation.Requires
 import io.micronaut.core.serialize.exceptions.SerializationException
 import io.micronaut.nats.AbstractNatsTest
+import io.micronaut.nats.annotation.NatsListener
+import io.micronaut.nats.annotation.Subject
 import io.micronaut.nats.exception.NatsClientException
 import io.micronaut.nats.exception.NatsConnectionClosingException
 import io.micronaut.nats.exception.NatsNoRespondersException
@@ -10,12 +13,16 @@ import io.micronaut.nats.exception.NatsRequestException
 import io.micronaut.nats.exception.NatsRequestTimeoutException
 import io.nats.client.Connection
 import io.nats.client.JetStreamStatusException
+import io.nats.client.Nats
 import io.nats.client.Subscription
 import reactor.core.publisher.Mono
+import spock.util.concurrent.PollingConditions
 
 import java.time.Duration
 import java.util.concurrent.CancellationException
 import java.util.concurrent.CompletableFuture
+import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.ExecutionException
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.TimeoutException
@@ -165,5 +172,137 @@ class RpcSpec extends AbstractNatsTest {
         "rpc.short-timeout"            | "0s"   | { it.getBean(SlowPublisher).callWithShortTimeout("hello") }
         "nats.default.request-timeout" | "-1s"  | { it.getBean(SilentPublisher).call("hello") }
         "nats.default.request-timeout" | "soon" | { it.getBean(SilentPublisher).call("hello") }
+    }
+
+    void "a graceful shutdown processes the buffered messages of all listeners and replies to the buffered requests"() {
+        given:
+        ApplicationContext context = startContext(
+                "consumer": "slow",
+                "micronaut.lifecycle.graceful-shutdown.enabled": true)
+        SlowListener listener = context.getBean(SlowListener)
+        Connection connection = context.getBean(Connection)
+        Connection client = Nats.connect("nats://localhost:${natsContainer.getMappedPort(4222)}")
+        List<String> subjects = (1..5).collect { "rpc.slow$it".toString() }
+
+        when:
+        subjects.each { subject -> (1..3).each { client.publish(subject, "$it".toString().bytes) } }
+        def replies = subjects.collect { client.request(it, "last".bytes) }
+
+        then:
+        new PollingConditions(timeout: 10).eventually { assert connection.statistics.inMsgs == 20 }
+        listener.received.size() < 15
+
+        when:
+        long started = System.nanoTime()
+        context.close()
+        Duration shutdown = Duration.ofNanos(System.nanoTime() - started)
+
+        then:
+        subjects.every { subject ->
+            listener.received.findAll { it.startsWith(subject + ":") } == ["1", "2", "3", "last"].collect { "$subject:$it".toString() }
+        }
+        replies.every { new String(it.get(5, TimeUnit.SECONDS).data) == "LAST" }
+        connection.statistics.reconnects == 0
+        shutdown < Duration.ofSeconds(10)
+
+        cleanup:
+        client.close()
+    }
+
+    void "a method which exceeds the grace period does not hold up the shutdown"() {
+        given:
+        ApplicationContext context = startContext(
+                "consumer": "blocking",
+                "micronaut.lifecycle.graceful-shutdown.enabled": true,
+                "micronaut.lifecycle.graceful-shutdown.grace-period": "1s")
+        BlockingListener listener = context.getBean(BlockingListener)
+        Connection client = Nats.connect("nats://localhost:${natsContainer.getMappedPort(4222)}")
+
+        when:
+        ["one", "two"].each { client.publish("rpc.blocking", it.bytes) }
+
+        then:
+        new PollingConditions(timeout: 10).eventually { assert listener.received == ["one"] }
+
+        when:
+        long started = System.nanoTime()
+        context.close()
+        Duration shutdown = Duration.ofNanos(System.nanoTime() - started)
+
+        then:
+        shutdown < Duration.ofSeconds(5)
+        listener.received == ["one"]
+
+        cleanup:
+        listener.release.countDown()
+        client.close()
+    }
+
+    void "closing the context flushes the connection"() {
+        given:
+        ApplicationContext context = startContext()
+        Connection connection = context.getBean(Connection)
+        long flushes = connection.statistics.flushCounter
+
+        when:
+        context.close()
+
+        then:
+        connection.statistics.flushCounter > flushes
+    }
+
+    @Requires(property = "spec.name", value = "RpcSpec")
+    @Requires(property = "consumer", value = "slow")
+    @NatsListener
+    static class SlowListener {
+
+        final List<String> received = new CopyOnWriteArrayList<>()
+
+        @Subject("rpc.slow1")
+        String receive1(String data) {
+            return receive("rpc.slow1", data)
+        }
+
+        @Subject("rpc.slow2")
+        String receive2(String data) {
+            return receive("rpc.slow2", data)
+        }
+
+        @Subject("rpc.slow3")
+        String receive3(String data) {
+            return receive("rpc.slow3", data)
+        }
+
+        @Subject("rpc.slow4")
+        String receive4(String data) {
+            return receive("rpc.slow4", data)
+        }
+
+        @Subject("rpc.slow5")
+        String receive5(String data) {
+            return receive("rpc.slow5", data)
+        }
+
+        private String receive(String subject, String data) {
+            sleep 200
+            received << "$subject:$data".toString()
+            return data.toUpperCase()
+        }
+    }
+
+    @Requires(property = "spec.name", value = "RpcSpec")
+    @Requires(property = "consumer", value = "blocking")
+    @NatsListener
+    static class BlockingListener {
+
+        final List<String> received = new CopyOnWriteArrayList<>()
+
+        final CountDownLatch release = new CountDownLatch(1)
+
+        @Subject("rpc.blocking")
+        void receive(String data) {
+            received << data
+            release.await(30, TimeUnit.SECONDS)
+        }
     }
 }

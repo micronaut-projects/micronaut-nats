@@ -77,7 +77,7 @@ public final class StaticConsumerState {
 
     public void close() {
         try {
-            if (connection.getStatus() != Connection.Status.CLOSED) {
+            if (connection.getStatus() != Connection.Status.CLOSED && dispatcher.isActive()) {
                 connection.closeDispatcher(dispatcher);
             }
         } finally {
