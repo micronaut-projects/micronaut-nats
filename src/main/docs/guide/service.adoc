@@ -1,0 +1,128 @@
+A NATS service answers requests on its endpoints, and NATS service discovery finds it, with its endpoints and their statistics.
+
+== Declaring a service
+
+A class annotated with ann:nats.service.annotation.NatsService[] is a service, and each of its methods annotated with ann:nats.service.annotation.NatsEndpoint[] is an endpoint. The endpoint annotations can be on the methods of the class itself, or on those of a contract interface that it implements, which can then be shared with other code:
+
+snippet::io.micronaut.nats.docs.service.ProductOperations[tags="imports,clazz", project-base="docs-examples/example"]
+
+<1> The subject that the endpoint subscribes to
+
+NOTE: In Python, the abstract base class of a contract needs a decorator of its own, such as `@Executable`, for its annotations to be read.
+
+snippet::io.micronaut.nats.docs.service.ProductService[tags="imports,clazz", project-base="docs-examples/example"]
+
+<1> The name and the version of the service are required
+<2> The endpoint replies with an error
+<3> The result is the reply
+
+A service uses the default connection, unless `connection` names another one.
+
+== Names and subjects
+
+The name of a service or of an endpoint is made of letters, digits, `-` and `_`, and the version of a service is a semantic version, such as `1.0.0`.
+
+An endpoint is named after its method, unless it sets `name`. The names have to be unique within a service, so overloaded methods need names of their own.
+
+The `subject` of an endpoint is always the full subject: nothing of the service is added to it. It can have placeholders, such as `${app.products}.find`.
+
+The application fails to start when a name or a version is invalid, a service has no endpoint, two endpoints have the same name, a method has a `Subscription` argument, or a subject starts with the <<config, service prefix>>.
+
+== Queue groups
+
+The endpoints subscribe with the queue group `q`, so only one instance of a service answers each request. `queueGroup` sets another one, on the service for all of its endpoints, or on an endpoint for itself. With `queueGroupDisabled = true`, on the service or on an endpoint, there is no queue group and every instance answers. A `queueGroup` of an endpoint applies also when the service disables it.
+
+== Metadata
+
+A service and each endpoint can have metadata, which discovery returns. It is declared with `@Property`, where the `name` is the key. Only the `value` can have placeholders:
+
+[source,java]
+----
+@NatsService(name = "ProductService", version = "1.0.0",
+             metadata = @Property(name = "team", value = "${app.team:catalog}"))
+public class ProductService {
+
+    @NatsEndpoint(subject = "products.find", queueGroup = "finders",
+                  metadata = @Property(name = "format", value = "text"))
+    public String find(String name) {
+        return "A red " + name;
+    }
+}
+----
+
+== Arguments and replies
+
+The arguments of an endpoint are bound from the request as those of a listener method, see <<consumerParameters, Consumer Parameters>>. An endpoint has no subscription to pass to the method: a `Subscription` argument is not supported, and `getSubscription()` and `getSID()` of a `Message` return `null`, which matters to a <<consumerCustom, custom binder>>.
+
+What the method returns is serialized as the body of the reply, see <<serdes, Message Serialization/Deserialization>>. A `void` method, a `CompletionStage<Void>`, a `Mono<Void>` or a Kotlin function that returns `Unit` replies with an empty body, as does a method that returns `null`.
+
+A `CompletionStage`, a reactive type or a Kotlin `suspend` function is waited for, as described for listeners in <<consumerMethods, Asynchronous Methods>>. An endpoint therefore handles one request at a time, unless the connection has `use-dispatcher-with-executor` set.
+
+Each request that an endpoint handles gets one reply. Requests which are still queued when the endpoints are closed at once, or when the grace period of a graceful shutdown is exceeded, get none, and their callers time out.
+
+== Errors
+
+An error is a reply with the headers `Nats-Service-Error-Code` and `Nats-Service-Error`:
+
+|===
+|Failure |Code |Description |Body |Exception handler
+
+|A api:nats.service.NatsServiceException[] is thrown
+|Its code
+|Its description
+|Its body, if it has one
+|Not called
+
+|The arguments can not be bound
+|`400`
+|The class and the message of the exception
+|Empty
+|Called
+
+|Any other failure, also a result that can not be serialized or sent
+|`500`
+|The class and the message of the exception
+|Empty
+|Called
+|===
+
+IMPORTANT: The class and the message of an unexpected exception reach the caller. NATS intends the description of an error to be shown to users, so throw a `NatsServiceException` for the errors that you expect.
+
+A description is sent as a header: line breaks and tabs become spaces, other characters than printable ASCII are replaced by `?`, and it is cut at 1024 characters. The body of a `NatsServiceException` is serialized like a result.
+
+The exception handler is the api:nats.exception.NatsListenerExceptionHandler[] of the application, or the service itself if it implements that interface.
+
+A caller has to check the headers to tell an error from a result:
+
+snippet::io.micronaut.nats.docs.service.ProductServiceSpec[tags="request", indent=0, project-base="docs-examples/example"]
+
+== Discovery
+
+The services can be listed and called with the link:https://github.com/nats-io/natscli[NATS CLI]:
+
+[source,bash]
+----
+nats service list
+nats service info ProductService
+nats service stats ProductService
+nats service request ProductService find apple
+----
+
+These commands only find services with the default <<config, service prefix>>.
+
+== Graceful shutdown
+
+By default the endpoints are closed at once when the application shuts down, and the requests which are buffered and not yet processed get no reply. With the graceful shutdown of Micronaut enabled, see <<consumerMethods, Graceful shutdown>>, the discovery of a service is stopped first, so that it is not found anymore, and the buffered requests are then processed and replied to for at most the `grace-period`.
+
+== Threads
+
+Each endpoint holds one thread of the `consumer` executor, and each service holds one more for discovery, besides the threads of the listener methods. The executor is a fixed pool by default. Where it has too few threads, some endpoints receive no requests, so it has to be configured with more:
+
+[configuration]
+----
+micronaut:
+  executors:
+    consumer:
+      type: fixed
+      n-threads: 25
+----

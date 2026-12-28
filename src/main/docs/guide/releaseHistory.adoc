@@ -13,3 +13,5 @@ Listener methods can be Kotlin `suspend` functions.
 A request of a `@NatsClient` that gets no reply fails with a `NatsRequestException`: `NatsRequestTimeoutException`, `NatsNoRespondersException`, `NatsConnectionClosingException` or the class itself. Before, the exception of jnats reached the caller, such as a `CancellationException`, also when jnats gave up on a request at its `request-cleanup-interval`. It is now the cause.
 
 How long a client waits for a reply can be set with `@RequestTimeout` and with `nats.<connection>.request-timeout`.
+
+A bean annotated with `@NatsService` is a NATS service: its `@NatsEndpoint` methods reply to requests, and NATS service discovery finds it, see <<service, NATS Services>>. The prefix of the discovery subjects can be set with `nats.<connection>.service-prefix`. The binder and serializer registries and the `NatsListenerExceptionHandler` are now created when the application starts, also without a service, so an exception handler that injects a `Connection` connects at startup.

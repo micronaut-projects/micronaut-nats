@@ -24,6 +24,7 @@ consumer:
       consumerBody: Message Body
       consumerCustom: Custom Parameter Binding
 rpc: Request-Reply (RPC)
+service: NATS Services
 serdes:
   title: Message Serialization/Deserialization (SerDes)
   custom: Custom SerDes
