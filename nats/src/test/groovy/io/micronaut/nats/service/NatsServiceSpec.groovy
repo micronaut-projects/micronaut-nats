@@ -222,12 +222,12 @@ class NatsServiceSpec extends AbstractNatsTest {
         shutdownContext?.close()
     }
 
-    void "a graceful shutdown ends the waits for publishers and drops the requests which wait for a thread at the end of the grace period"() {
+    void "a graceful shutdown ends the waits for publishers and drops the requests which wait for a thread at the end of a grace period of #gracePeriod"() {
         given:
         ApplicationContext shutdownContext = startContext(THREADS + [
             "spec.name"                                         : "NatsServiceSpec.endless",
             "nats.default.use-dispatcher-with-executor"         : true,
-            "micronaut.lifecycle.graceful-shutdown.grace-period": "1s"])
+            "micronaut.lifecycle.graceful-shutdown.grace-period": gracePeriod])
         EndlessService service = shutdownContext.getBean(EndlessService)
         Connection connection = shutdownContext.getBean(Connection)
 
@@ -251,6 +251,9 @@ class NatsServiceSpec extends AbstractNatsTest {
 
         cleanup:
         shutdownContext?.close()
+
+        where:
+        gracePeriod << ["1s", "0s"]
     }
 
     void "an application without a service starts while its broker is offline, and creates no exception handler"() {
