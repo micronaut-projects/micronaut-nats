@@ -15,10 +15,17 @@
  */
 package io.micronaut.nats.intercept
 
+import io.micronaut.core.bind.ArgumentBinderRegistry
 import io.micronaut.core.convert.ConversionService
 import io.micronaut.core.type.Argument
 import io.micronaut.core.type.ReturnType
+import io.micronaut.inject.ExecutableMethod
 import io.reactivex.rxjava3.core.Single
+import kotlin.ResultKt
+import kotlin.Unit
+import kotlin.coroutines.Continuation
+import kotlin.coroutines.intrinsics.IntrinsicsKt
+import kotlinx.coroutines.Dispatchers
 import org.reactivestreams.Publisher
 import reactor.core.publisher.Flux
 import spock.lang.Specification
@@ -82,6 +89,58 @@ class ListenerResultsSpec extends Specification {
         Thread.interrupted()
     }
 
+    void "a consumer that is closed does not wait for a listener"() {
+        given:
+        results.close()
+
+        when:
+        results.await(new CompletableFuture<String>())
+
+        then:
+        thrown(ListenerResults.StoppedException)
+    }
+
+    void "the result of a suspend listener is what its continuation is resumed with"() {
+        given:
+        ExecutableMethod<?, ?> method = suspendMethod(Argument.of(Continuation, String))
+        CompletableFuture<Object> suspended = new CompletableFuture<>()
+        Continuation<Object> continuation = ListenerResults.continuationBinder(method, suspended)
+                .bind(method, Stub(ArgumentBinderRegistry), "message").boundArguments[0] as Continuation<Object>
+
+        when:
+        continuation.resumeWith(resumedWith)
+        Object result = null
+        Throwable failure = null
+        try {
+            result = results.await(returned, suspended)
+        } catch (IllegalStateException e) {
+            failure = e
+        }
+
+        then:
+        continuation.context == Dispatchers.default
+        result == expected
+        failure?.message == message
+
+        where:
+        returned                               | resumedWith                                              || expected | message
+        IntrinsicsKt.getCOROUTINE_SUSPENDED()  | "done"                                                   || "done"   | null
+        IntrinsicsKt.getCOROUTINE_SUSPENDED()  | ResultKt.createFailure(new IllegalStateException("boom")) || null     | "boom"
+        "at once"                              | "ignored"                                                || "at once" | null
+    }
+
+    void "the result type of a suspend listener is the one its continuation is declared with"() {
+        expect:
+        ListenerResults.resultType(suspendMethod(continuation))?.type == expected
+
+        where:
+        continuation                                                         || expected
+        Argument.of(Continuation, String)                                    || String
+        Argument.of(Continuation, Unit)                                      || Void
+        Argument.of(Continuation, Argument.of(CompletableFuture, String))    || String
+        Argument.of(Continuation)                                            || null
+    }
+
     void "the result of a listener that is not asynchronous is what it returns"() {
         expect:
         ListenerResults.resultType(ReturnType.of(String)).type == String
@@ -105,6 +164,13 @@ class ListenerResultsSpec extends Specification {
         Names      || String   | []
         FlowNames  || String   | []
         SingleName || String   | []
+    }
+
+    private ExecutableMethod<?, ?> suspendMethod(Argument<?> continuation) {
+        return Stub(ExecutableMethod) {
+            isSuspend() >> true
+            getArguments() >> ([continuation] as Argument[])
+        }
     }
 
     /** The type variable is not what the publisher emits. */

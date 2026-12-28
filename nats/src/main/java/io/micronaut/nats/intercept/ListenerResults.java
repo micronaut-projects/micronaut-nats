@@ -23,6 +23,7 @@ import io.micronaut.core.type.Argument;
 import io.micronaut.core.type.ReturnType;
 import io.micronaut.core.util.KotlinUtils;
 import io.micronaut.inject.ExecutableMethod;
+import kotlin.Unit;
 import org.jspecify.annotations.Nullable;
 import org.reactivestreams.Publisher;
 import reactor.core.publisher.Flux;
@@ -190,7 +191,7 @@ public final class ListenerResults implements AutoCloseable {
         if (declared == null) {
             return null;
         }
-        if (declared.getType().getName().equals("kotlin.Unit")) {
+        if (declared.getType() == Unit.class) {
             return Argument.VOID_OBJECT;
         }
         return resultType(ReturnType.of(declared.getType(), declared.getTypeParameters()));

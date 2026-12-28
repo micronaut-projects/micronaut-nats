@@ -24,6 +24,7 @@ import java.util.List;
  *
  * @since 5.2.0
  */
+@SuppressWarnings("java:S110")
 public class NatsRequestException extends NatsClientException {
 
     /**

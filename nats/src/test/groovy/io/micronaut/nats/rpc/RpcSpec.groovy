@@ -130,6 +130,23 @@ class RpcSpec extends AbstractNatsTest {
         context.close()
     }
 
+    void "a request that the client rejects fails with the reason as the cause"() {
+        given:
+        ApplicationContext context = startContext()
+        int maxPayload = context.getBean(Connection).maxPayload
+
+        when:
+        context.getBean(SilentPublisher).call("x" * (maxPayload + 1))
+
+        then:
+        NatsRequestException e = thrown()
+        e.class == NatsRequestException
+        e.cause instanceof IllegalArgumentException
+
+        cleanup:
+        context.close()
+    }
+
     void "a reply that cannot be deserialized is not a failure of the request"() {
         given:
         ApplicationContext context = startContext()

@@ -115,6 +115,7 @@ public class JetStreamPushConsumerAdvice
     }
 
     @Override
+    @SuppressWarnings("java:S3776")
     public <B> void process(BeanDefinition<B> beanDefinition, ExecutableMethod<B, ?> method) {
         final Optional<AnnotationValue<JetStreamListener>> listenerAnnotation =
                 method.findAnnotation(JetStreamListener.class);

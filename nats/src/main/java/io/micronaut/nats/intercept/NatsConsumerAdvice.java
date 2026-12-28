@@ -109,6 +109,7 @@ public class NatsConsumerAdvice implements ExecutableMethodProcessor<Subject>, A
     }
 
     @Override
+    @SuppressWarnings("java:S3776")
     public <B> void process(BeanDefinition<B> beanDefinition, ExecutableMethod<B, ?> method) {
         AnnotationValue<NatsListener> listenerAnnotation = method.getAnnotation(NatsListener.class);
         List<AnnotationValue<Subject>> subjectAnnotations =
