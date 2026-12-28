@@ -46,6 +46,7 @@ jetstream:
     title: Key/Value Store
     kv_configuration: Configuration
     usage: Usage
+    kv_listener: Listener methods
   objectstore:
     title: Object Store (Experimental)
     os_configuration: Configuration

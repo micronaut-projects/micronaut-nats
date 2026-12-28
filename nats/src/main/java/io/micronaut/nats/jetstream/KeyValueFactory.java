@@ -1,5 +1,5 @@
 /*
- * Copyright 2017-2022 original authors
+ * Copyright 2017-2026 original authors
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -20,6 +20,7 @@ import io.micronaut.context.annotation.EachBean;
 import io.micronaut.context.annotation.Factory;
 import io.micronaut.context.annotation.Prototype;
 import io.micronaut.core.annotation.AnnotationMetadata;
+import io.micronaut.core.annotation.Internal;
 import org.jspecify.annotations.Nullable;
 import io.micronaut.inject.InjectionPoint;
 import io.micronaut.inject.qualifiers.Qualifiers;
@@ -118,16 +119,27 @@ public class KeyValueFactory {
             String connectionName = annotationMetadata.stringValue(NatsConnection.class, "connection")
                     .orElse(NatsConnection.DEFAULT_CONNECTION);
 
-            NatsConnectionFactoryConfig natsConnectionFactoryConfig = beanContext
-                    .getBean(NatsConnectionFactoryConfig.class, Qualifiers.byName(connectionName));
-
-            // Initialize key value management before accessing the key store
-            beanContext.getBean(KeyValueManagement.class, Qualifiers.byName(connectionName));
-
-            KeyValueOptions keyValueOptions = buildKeyValueOptions(natsConnectionFactoryConfig);
-            return getConnectionByName(connectionName).keyValue(bucketName, keyValueOptions);
+            return getKeyValue(connectionName, bucketName);
         }
         return null;
+    }
+
+    /**
+     * @param connectionName The connection name
+     * @param bucketName     The bucket name
+     * @return The key value bucket of the connection
+     * @throws IOException in case of communication issue
+     */
+    @Internal
+    public KeyValue getKeyValue(String connectionName, String bucketName) throws IOException {
+        NatsConnectionFactoryConfig natsConnectionFactoryConfig = beanContext
+                .getBean(NatsConnectionFactoryConfig.class, Qualifiers.byName(connectionName));
+
+        // Initialize key value management before accessing the key store
+        beanContext.getBean(KeyValueManagement.class, Qualifiers.byName(connectionName));
+
+        KeyValueOptions keyValueOptions = buildKeyValueOptions(natsConnectionFactoryConfig);
+        return getConnectionByName(connectionName).keyValue(bucketName, keyValueOptions);
     }
 
     private Connection getConnectionByName(String connectionName) {
