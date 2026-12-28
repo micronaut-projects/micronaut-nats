@@ -37,6 +37,7 @@ ann:nats.jetstream.annotation.MessageTtl[] sets a TTL for the messages of a `@Je
 === Configuration options
 
 * All options of the jnats `Options.Builder` that can be converted from a configuration value can be set underneath a connection, and a key store can be configured for mutual TLS, see <<config, Configuring the connection>>.
+* Connection and error listeners, authentication handlers, SSL context factories and other jnats runtime objects that are defined as beans are registered with the connections, see <<config, Configuring the connection>>. An NKey seed and its JWT can be configured with `nkey-seed` and `jwt`.
 * Streams support mirrors, sources, subject transforms, republish, placement, consumer limits, compression and metadata, see <<configuration, Stream configuration>>.
 * Key/value buckets support mirrors, sources, republish, placement, compression and metadata, see <<kv_configuration, Key/Value configuration>>.
 * Object stores support placement, compression and metadata, see <<os_configuration, Object Store configuration>>.
@@ -46,6 +47,7 @@ ann:nats.jetstream.annotation.MessageTtl[] sets a TTL for the messages of a `@Je
 
 * Exceptions thrown by a `@NatsListener` method, or while its reply is sent, are passed to the `NatsListenerExceptionHandler`. Before, they bypassed it.
 * The `queue` of ann:nats.jetstream.annotation.JetStreamListener[] is used for every `@PushConsumer` method without a `queue` of its own. Before, it was ignored.
+* Beans of jnats runtime types, such as `ConnectionListener` or `AuthHandler`, are registered with every connection, or with the one they are named like. Before, they were ignored. An `SSLContextFactory` bean without a name makes every connection without a `tls` configuration require TLS.
 
 === Deprecations
 
