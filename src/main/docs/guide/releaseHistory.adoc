@@ -12,7 +12,7 @@ The same applies to listener methods that return a reactive type, such as a `Mon
 
 Listener methods can be Kotlin `suspend` functions.
 
-This applies to the methods annotated with `@NatsListener`, `@PushConsumer` and `@JetStreamConsumer`, to the endpoints of NATS services and to the Key-Value and Object Store listeners, see <<consumerMethods, Asynchronous Methods>>.
+This applies to the `@Subject` methods of a `@NatsListener` bean, to the methods annotated with `@PushConsumer` or `@JetStreamConsumer`, to the endpoints of NATS services and to the Key-Value and Object Store listeners, see <<consumerMethods, Asynchronous Methods>>.
 
 A `@Subject` argument of a `@NatsListener` or `@JetStreamListener` method, or of an endpoint, is now the subject of the message. Before, it was bound from the body.
 
@@ -60,7 +60,7 @@ The health indicator reports each connection under `connections`, and masks the 
 
 === Graceful shutdown
 
-With `micronaut.lifecycle.graceful-shutdown.enabled`, the methods annotated with `@NatsListener` or `@JetStreamConsumer` and the endpoints of NATS services process their buffered messages within the `grace-period` before the application stops, see <<consumerMethods, Graceful shutdown>>. The discovery of a service is stopped first. Key-Value and Object Store listeners let their running methods finish and drop the buffered entries, see <<kv_listener, Key-Value listener methods>>. When the `grace-period` is over, the waits for the results of the methods end. It is disabled by default, and `@PushConsumer` methods do not take part.
+With `micronaut.lifecycle.graceful-shutdown.enabled`, the `@Subject` methods of a `@NatsListener` bean, the methods annotated with `@JetStreamConsumer` and the endpoints of NATS services process their buffered messages within the `grace-period` before the application stops, see <<consumerMethods, Graceful shutdown>>. The discovery of a service is stopped first. Key-Value and Object Store listeners let their running methods finish and drop the buffered entries, see <<kv_listener, Key-Value listener methods>>. When the `grace-period` is over, the waits for the results of the methods end. It is disabled by default, and `@PushConsumer` methods do not take part.
 
 === Threads
 

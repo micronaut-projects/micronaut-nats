@@ -18,4 +18,4 @@ A listener method can declare an argument of type `NatsAcknowledgement` to contr
 
 On core NATS messages these operations do nothing. An own implementation of `NatsAcknowledgement` has to override `term()`, `inProgress()` and `ackSync(Duration)`, which otherwise throw an `UnsupportedOperationException`.
 
-An argument of type `io.nats.client.impl.NatsJetStreamMetaData` provides the delivery metadata of the message, such as `deliveredCount()`, the stream and consumer names and sequences. It is only available for JetStream messages. A core `@NatsListener` method that declares it is not invoked, the exception handler is called instead.
+An argument of type `io.nats.client.impl.NatsJetStreamMetaData` provides the delivery metadata of the message, such as `deliveredCount()`, the stream and consumer names and sequences. It is only available for JetStream messages. On a core NATS message an argument marked `@Nullable` is `null`. With a required argument the method is not invoked, the exception handler is called instead.
