@@ -18,9 +18,13 @@ package io.micronaut.nats
 import io.micronaut.context.ApplicationContext
 import io.micronaut.context.annotation.Requires
 import io.micronaut.context.exceptions.NoSuchBeanException
+import io.micronaut.inject.qualifiers.Qualifiers
 import io.micronaut.nats.annotation.NatsClient
 import io.micronaut.nats.annotation.NatsListener
 import io.micronaut.nats.annotation.Subject
+import io.micronaut.scheduling.TaskExecutors
+import io.micronaut.scheduling.executor.ExecutorConfiguration
+import io.micronaut.scheduling.executor.ExecutorType
 import io.nats.client.Connection
 import io.nats.client.Consumer
 import io.nats.client.Message
@@ -69,7 +73,7 @@ class ConsumerRegistrySpec extends AbstractNatsTest {
         ApplicationContext applicationContext = startContext()
         Connection connection = applicationContext.getBean(Connection)
         Set<Integer> received = ConcurrentHashMap.newKeySet()
-        int dispatchers = Runtime.runtime.availableProcessors() * 2 + 10
+        int dispatchers = 20
 
         when:
         dispatchers.times { int index ->
@@ -81,6 +85,9 @@ class ConsumerRegistrySpec extends AbstractNatsTest {
         new PollingConditions(timeout: 5).eventually {
             received.size() == dispatchers
         }
+
+        and: "the pool has no limit that depends on the number of processors"
+        applicationContext.getBean(ExecutorConfiguration, Qualifiers.byName(TaskExecutors.MESSAGE_CONSUMER)).type == ExecutorType.CACHED
 
         cleanup:
         applicationContext.close()
