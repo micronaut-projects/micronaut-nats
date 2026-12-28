@@ -93,6 +93,7 @@ final class DeclaredConsumers {
      */
     List<DeclaredConsumer> of(NatsConnectionFactoryConfig config) {
         String connection = config.getName();
+        consumerEntries.requireNoIndexedLists(connection);
         Map<String, DeclaredConsumer> consumers = new LinkedHashMap<>();
         for (StreamConfiguration stream : Objects.requireNonNull(config.getJetstream()).getStreams()) {
             for (StreamConfiguration.ConsumerConfiguration consumer : consumerEntries.declared(connection, stream)) {

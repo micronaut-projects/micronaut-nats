@@ -17,9 +17,12 @@ package io.micronaut.nats.jetstream
 
 import io.micronaut.context.ApplicationContext
 import io.micronaut.context.BeanProvider
+import io.micronaut.context.annotation.Context
 import io.micronaut.context.annotation.Factory
 import io.micronaut.context.annotation.Requires
 import io.micronaut.context.env.PropertySource
+import io.micronaut.core.annotation.Order
+import io.micronaut.core.order.Ordered
 import io.micronaut.nats.jetstream.annotation.JetStreamConsumer
 import io.nats.client.Connection
 import io.nats.client.ConsumerContext
@@ -361,14 +364,16 @@ class ConsumerConfigurationSpec extends AbstractJetstreamTest {
         applicationContext?.close()
     }
 
-    void "an indexed environment variable does not leave a list from a file active"() {
+    void "an indexed environment variable does not leave a list from a file active, JetStream created first: #jetStreamFirst"() {
         given:
         JetStreamManagement jsm = nats.jetStreamManagement()
         createExternalStream(jsm)
         PropertySource file = PropertySource.of("file", [
                 "nats.default.addresses"                                                : "nats://localhost:${natsContainer.getMappedPort(4222)}".toString(),
                 "nats.default.jetstream.streams.external.create-or-update"              : "false",
-                "nats.default.jetstream.streams.external.consumers.reader.filter-subjects": ["external.old"]
+                "nats.default.jetstream.streams.external.consumers.reader.filter-subjects": ["external.old"],
+                "spec.name"                                                             : "ConsumerConfigurationSpec",
+                "jetstream-first"                                                       : jetStreamFirst
         ])
         PropertySource variables = PropertySource.of(
                 "variables",
@@ -385,6 +390,9 @@ class ConsumerConfigurationSpec extends AbstractJetstreamTest {
                     && it.contains("NATS_DEFAULT_JETSTREAM_STREAMS_EXTERNAL_CONSUMERS_READER_FILTER_SUBJECTS to a comma separated value")
         }
         jsm.getConsumerNames("external") == []
+
+        where:
+        jetStreamFirst << ["false", "true"]
     }
 
     private static void createExternalStream(JetStreamManagement jsm) {
@@ -401,6 +409,16 @@ class ConsumerConfigurationSpec extends AbstractJetstreamTest {
             causes << cause
         }
         causes
+    }
+
+    @Requires(property = "spec.name", value = "ConsumerConfigurationSpec")
+    @Requires(property = "jetstream-first", value = "true")
+    @Context
+    @Order(Ordered.HIGHEST_PRECEDENCE)
+    static class JetStreamFirst {
+
+        JetStreamFirst(JetStream jetStream) {
+        }
     }
 
     @Requires(property = "spec.name", value = "ConsumerConfigurationSpec")
