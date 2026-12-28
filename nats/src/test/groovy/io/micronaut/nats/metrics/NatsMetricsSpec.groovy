@@ -46,6 +46,7 @@ import java.util.concurrent.CompletableFuture
 import java.util.concurrent.CompletionStage
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 
 class NatsMetricsSpec extends AbstractJetstreamTest {
@@ -120,6 +121,32 @@ class NatsMetricsSpec extends AbstractJetstreamTest {
 
         then:
         natsMeters(context.getBean(MeterRegistry)).empty
+
+        cleanup:
+        context.close()
+    }
+
+    void "the meters of a failed registration are replaced with those of the next connection"() {
+        given:
+        ApplicationContext context = startContext("failing-connection-meter": true)
+        MeterRegistry registry = context.getBean(MeterRegistry)
+        Connection first = context.getBean(Connection)
+
+        expect: "the registration stopped partway"
+        registry.find("nats.connection.bytes").functionCounter() != null
+        registry.find("nats.connection.reconnects").functionCounter() == null
+
+        when:
+        context.destroyBean(first)
+        Connection second = context.getBean(Connection)
+        100.times { second.publish("metrics.traffic", "abc".bytes) }
+
+        then:
+        registry.find("nats.connection.reconnects").functionCounter() != null
+        conditions.eventually {
+            assert traffic(registry, "messages", "out") >= 100
+            assert traffic(registry, "bytes", "out") >= 300
+        }
 
         cleanup:
         context.close()
@@ -371,6 +398,21 @@ class NatsMetricsSpec extends AbstractJetstreamTest {
                 @Override
                 Meter.Id map(Meter.Id id) {
                     if (id.name.endsWith("listener.duration")) {
+                        throw new IllegalStateException("broken meter")
+                    }
+                    return id
+                }
+            }
+        }
+
+        @Singleton
+        @Requires(property = "failing-connection-meter", value = "true")
+        MeterFilter failingOnceConnectionMeter() {
+            AtomicBoolean failed = new AtomicBoolean()
+            return new MeterFilter() {
+                @Override
+                Meter.Id map(Meter.Id id) {
+                    if (id.name == "nats.connection.reconnects" && failed.compareAndSet(false, true)) {
                         throw new IllegalStateException("broken meter")
                     }
                     return id

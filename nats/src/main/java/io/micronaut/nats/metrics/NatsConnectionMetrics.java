@@ -37,6 +37,7 @@ import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -111,11 +112,10 @@ final class NatsConnectionMetrics
 
     private void bind(MeterRegistry registry, String name, Connection connection) {
         try {
-            List<Meter> previous = meters.remove(name);
-            if (previous != null) {
-                previous.forEach(registry::remove);
-            }
-            meters.put(name, register(registry, connection, Tags.of("connection", name)));
+            List<Meter> bound = meters.computeIfAbsent(name, key -> new ArrayList<>());
+            bound.forEach(registry::remove);
+            bound.clear();
+            register(registry, connection, Tags.of("connection", name), bound);
         } catch (Exception | LinkageError e) {
             LOG.warn("Failed to register the meters of the NATS connection '{}'", name, e);
         }
@@ -128,23 +128,22 @@ final class NatsConnectionMetrics
         return event.getBeanIdentifier().getName();
     }
 
-    private static List<Meter> register(MeterRegistry registry, Connection connection, Tags tags) {
+    private static void register(MeterRegistry registry, Connection connection, Tags tags, List<Meter> bound) {
         Tags in = tags.and(DIRECTION, "in");
         Tags out = tags.and(DIRECTION, "out");
-        return List.of(
-            counter(registry, connection, MESSAGES, in, null, Statistics::getInMsgs),
-            counter(registry, connection, MESSAGES, out, null, Statistics::getOutMsgs),
-            counter(registry, connection, BYTES, in, BYTES_UNIT, Statistics::getInBytes),
-            counter(registry, connection, BYTES, out, BYTES_UNIT, Statistics::getOutBytes),
-            counter(registry, connection, "nats.connection.reconnects", tags, null, Statistics::getReconnects),
-            counter(registry, connection, "nats.connection.dropped", tags, null, Statistics::getDroppedCount),
-            counter(registry, connection, "nats.connection.pings", tags, null, Statistics::getPings),
-            counter(registry, connection, "nats.connection.errors", tags, null, Statistics::getErrs),
-            counter(registry, connection, "nats.connection.exceptions", tags, null, Statistics::getExceptions),
-            gauge(registry, connection, "nats.connection.pending.messages", tags, null,
-                Connection::outgoingPendingMessageCount),
-            gauge(registry, connection, "nats.connection.pending.bytes", tags, BYTES_UNIT,
-                Connection::outgoingPendingBytes));
+        bound.add(counter(registry, connection, MESSAGES, in, null, Statistics::getInMsgs));
+        bound.add(counter(registry, connection, MESSAGES, out, null, Statistics::getOutMsgs));
+        bound.add(counter(registry, connection, BYTES, in, BYTES_UNIT, Statistics::getInBytes));
+        bound.add(counter(registry, connection, BYTES, out, BYTES_UNIT, Statistics::getOutBytes));
+        bound.add(counter(registry, connection, "nats.connection.reconnects", tags, null, Statistics::getReconnects));
+        bound.add(counter(registry, connection, "nats.connection.dropped", tags, null, Statistics::getDroppedCount));
+        bound.add(counter(registry, connection, "nats.connection.pings", tags, null, Statistics::getPings));
+        bound.add(counter(registry, connection, "nats.connection.errors", tags, null, Statistics::getErrs));
+        bound.add(counter(registry, connection, "nats.connection.exceptions", tags, null, Statistics::getExceptions));
+        bound.add(gauge(registry, connection, "nats.connection.pending.messages", tags, null,
+            Connection::outgoingPendingMessageCount));
+        bound.add(gauge(registry, connection, "nats.connection.pending.bytes", tags, BYTES_UNIT,
+            Connection::outgoingPendingBytes));
     }
 
     private static Meter counter(MeterRegistry registry,
