@@ -85,7 +85,7 @@ nats:
 
 == Request timeout
 
-The `request-timeout` of a connection is how long its `@NatsClient` methods wait for a reply, unless they set their own, see <<rpc, Request-Reply>>.
+The `request-timeout` of a connection is how long its `@NatsClient` and `@NatsServiceClient` methods wait for a reply, unless they set their own, see <<rpc, Request-Reply>>.
 
 == Service prefix
 

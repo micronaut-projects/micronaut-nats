@@ -92,9 +92,58 @@ A description is sent as a header: line breaks and tabs become spaces, other cha
 
 The exception handler is the api:nats.exception.NatsListenerExceptionHandler[] of the application, or the service itself if it implements that interface.
 
-A caller has to check the headers to tell an error from a result:
+A caller other than a `@NatsServiceClient`, see <<serviceClient, Calling a service>>, has to check the headers to tell an error from a result:
 
 snippet::io.micronaut.nats.docs.service.ProductServiceSpec[tags="request", indent=0, project-base="docs-examples/example"]
+
+[[serviceClient]]
+== Calling a service
+
+An interface annotated with ann:nats.service.annotation.NatsServiceClient[] is a client of a service. Each of its ann:nats.service.annotation.NatsEndpoint[] methods sends a request to the subject of the endpoint and waits for the reply. The client can extend the contract of the service:
+
+snippet::io.micronaut.nats.docs.service.ProductClient[tags="imports,clazz", project-base="docs-examples/example"]
+
+<1> The name of the service
+
+The name doesn't route the request, the subject does. The queue group and the metadata of an endpoint are ignored. A client uses the default connection, unless `connection` names another one.
+
+An error reply is thrown as a api:nats.service.NatsServiceErrorException[], which has the code, the description and the body of the reply:
+
+snippet::io.micronaut.nats.docs.service.ProductServiceSpec[tags="client", indent=0, project-base="docs-examples/example"]
+
+A method always waits for the reply, also one that returns nothing. A blocking method throws the error. A `CompletionStage`, a reactive type or a Kotlin `suspend` function fails with it.
+
+A method that returns a `Message` gets the reply as it is, also an error reply.
+
+=== Arguments and replies
+
+The arguments of a method are sent as follows:
+
+* A `@Subject` argument is the subject to request.
+* A `@MessageHeader` or `Headers` argument is sent as headers.
+* A `@MessageBody` argument, or else the one other argument, is the body.
+
+A method without a body argument sends an empty body. A method with any other argument, such as a second body, fails when it is called.
+
+On a shared contract, write `@MessageHeader("X")` on an argument, not `@MessageHeader(name = "X")`: the service only reads the value.
+
+A subject with wildcards needs a `@Subject` argument with the subject to request. The endpoint gets that subject as its `@Subject` argument:
+
+[source,java]
+----
+@NatsEndpoint(subject = "products.report.*")
+String report(@Subject String subject);
+----
+
+An empty reply is `null`, an empty reactive type or a `CompletionStage` that completes with `null`. A method with a primitive return type fails then, so use the wrapper type.
+
+=== Timeouts and failures
+
+A request without a reply fails as that of a `@NatsClient`, and `@RequestTimeout` and `request-timeout` apply as well, see <<rpc, Request-Reply>>.
+
+An endpoint that calls another service and doesn't catch its `NatsServiceErrorException` replies with a `500`. To pass the error on, catch it and throw a `NatsServiceException`.
+
+Where an application has both the service and the client of a contract, inject the client by its own type: the contract type matches both beans.
 
 == Discovery
 

@@ -25,6 +25,7 @@ import io.micronaut.core.annotation.Order;
 import io.micronaut.core.order.Ordered;
 import io.micronaut.nats.intercept.NatsConsumerAdvice;
 import io.micronaut.nats.intercept.NatsIntroductionAdvice;
+import io.micronaut.nats.intercept.NatsServiceIntroductionAdvice;
 import io.micronaut.nats.jetstream.intercept.JetStreamConsumerAdvice;
 import io.micronaut.nats.jetstream.intercept.JetStreamIntroductionAdvice;
 import io.micronaut.nats.jetstream.intercept.JetStreamPushConsumerAdvice;
@@ -78,15 +79,16 @@ final class DevelopmentConnectionReconnector {
     private static final Logger LOG = LoggerFactory.getLogger(DevelopmentConnectionReconnector.class);
 
     /**
-     * What is made over a connection, in the order it is made again: the JetStream beans, the client advices, which
-     * cache by method the publisher they looked up on the connection, so that a client called before this bean
-     * publishes on the new connection, then the consumer advices and the processor of the services.
+     * What is made over a connection, in the order it is made again: the JetStream beans, the client advices, that of
+     * the service clients among them, which cache by method the publisher they looked up on the connection, so that a
+     * client called before this bean publishes on the new connection, then the consumer advices and the processor of
+     * the services.
      */
     private static final List<Class<?>> OVER_THE_CONNECTION = List.of(
         JetStream.class, JetStreamManagement.class, KeyValue.class, KeyValueManagement.class, ObjectStore.class,
         ObjectStoreManagement.class, ConsumerContext.class, OrderedConsumerContext.class, NatsIntroductionAdvice.class,
-        JetStreamIntroductionAdvice.class, NatsConsumerAdvice.class, JetStreamPushConsumerAdvice.class,
-        JetStreamConsumerAdvice.class, NatsServiceProcessor.class);
+        NatsServiceIntroductionAdvice.class, JetStreamIntroductionAdvice.class, NatsConsumerAdvice.class,
+        JetStreamPushConsumerAdvice.class, JetStreamConsumerAdvice.class, NatsServiceProcessor.class);
 
     /**
      * @param beanContext The context

@@ -18,6 +18,7 @@ import io.micronaut.nats.annotation.Subject
 import io.micronaut.nats.bind.NatsBinderRegistry
 import io.micronaut.nats.intercept.NatsConsumerAdvice
 import io.micronaut.nats.intercept.NatsIntroductionAdvice
+import io.micronaut.nats.intercept.NatsServiceIntroductionAdvice
 import io.micronaut.nats.jetstream.annotation.JetStreamClient
 import io.micronaut.nats.jetstream.annotation.JetStreamConsumer
 import io.micronaut.nats.jetstream.annotation.JetStreamListener
@@ -28,6 +29,7 @@ import io.micronaut.nats.serdes.NatsMessageSerDes
 import io.micronaut.nats.serdes.NatsMessageSerDesRegistry
 import io.micronaut.nats.service.annotation.NatsEndpoint
 import io.micronaut.nats.service.annotation.NatsService
+import io.micronaut.nats.service.annotation.NatsServiceClient
 import io.nats.client.Connection
 import io.nats.client.Dispatcher
 import io.nats.client.JetStreamManagement
@@ -441,6 +443,17 @@ class NatsReloadSpec extends Specification {
         then:
         !context.getBean(ReloadService).is(service)
         oneServiceReplies()
+
+        when: 'the launcher swaps the definition of the client of the service for another of the same class'
+        ReloadServiceClient client = context.getBean(ReloadServiceClient)
+        NatsServiceIntroductionAdvice clientAdvice = context.getBean(NatsServiceIntroductionAdvice)
+        BeanDefinition<?> clientDefinition = context.getBeanDefinition(ReloadServiceClient)
+        ((DefaultBeanContext) context).notifyDefinitionChange([clientDefinition], [clientDefinition])
+
+        then:
+        !context.getBean(ReloadServiceClient).is(client)
+        !context.getBean(NatsServiceIntroductionAdvice).is(clientAdvice)
+        context.getBean(ReloadServiceClient).echo('one') == 'echo one'
     }
 
     private boolean oneServiceReplies() {
@@ -680,6 +693,14 @@ class NatsReloadSpec extends Specification {
         String echo(String value) {
             'echo ' + value
         }
+    }
+
+    @NatsServiceClient('ReloadService')
+    @Requires(property = 'spec.name', value = 'NatsReloadSpec')
+    @Requires(property = 'spec.service', value = 'true')
+    static interface ReloadServiceClient {
+        @NatsEndpoint(subject = 'devreload.service')
+        String echo(String value)
     }
 
     @Factory

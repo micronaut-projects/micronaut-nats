@@ -1,6 +1,7 @@
 package io.micronaut.nats.docs.service;
 
 import io.micronaut.context.annotation.Property;
+import io.micronaut.nats.service.NatsServiceErrorException;
 import io.micronaut.nats.testcontainers.Nats;
 import io.micronaut.test.extensions.junit5.annotation.MicronautTest;
 import io.micronaut.test.support.TestPropertyProvider;
@@ -13,6 +14,7 @@ import java.time.Duration;
 import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 
 @MicronautTest
 @Property(name = "spec.name", value = "ProductServiceSpec")
@@ -30,6 +32,17 @@ Message error = connection.request("products.find", "pear".getBytes(), Duration.
 assertEquals("404", error.getHeaders().getFirst("Nats-Service-Error-Code"));
 assertEquals("No such product", error.getHeaders().getFirst("Nats-Service-Error"));
 // end::request[]
+    }
+
+    @Test
+    void testProductClient(ProductClient client) {
+
+// tag::client[]
+assertEquals("A red apple", client.find("apple"));
+
+NatsServiceErrorException exception = assertThrows(NatsServiceErrorException.class, () -> client.find("pear"));
+assertEquals(404, exception.getCode());
+// end::client[]
     }
 
     @Override

@@ -49,6 +49,7 @@ import io.micronaut.nats.serdes.NatsMessageSerDesRegistry;
 import io.micronaut.nats.service.NatsServiceProcessor;
 import io.micronaut.nats.service.annotation.NatsEndpoint;
 import io.micronaut.nats.service.annotation.NatsService;
+import io.micronaut.nats.service.annotation.NatsServiceClient;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -72,12 +73,12 @@ import java.util.stream.Stream;
  *     then the {@link NatsConsumerAdvice}, the {@link JetStreamPushConsumerAdvice}, the
  *     {@link JetStreamConsumerAdvice} and the {@link NatsServiceProcessor}, which close the dispatcher of every
  *     consumer and endpoint they started.</li>
- *     <li>A {@link NatsMessageSerDes}, {@link NatsArgumentBinder}, {@link NatsClient} or {@link JetStreamClient}
- *     definition registered or removed, a class of one of them, of a registry, or of a factory that produces one,
- *     changed in place, or a class change
- *     applied in place that retires a classloader, recreates the serializer registry, the binder registry, the
- *     {@link NatsIntroductionAdvice} and the {@link JetStreamIntroductionAdvice}, which cache the publisher state by
- *     method. The beans that received them, the client beans and the consumer advices among them, are destroyed with
+ *     <li>A {@link NatsMessageSerDes}, {@link NatsArgumentBinder}, {@link NatsClient}, {@link JetStreamClient} or
+ *     {@link NatsServiceClient} definition registered or removed, a class of one of them, of a registry, or of a
+ *     factory that produces one, changed in place, or a class change applied in place that retires a classloader,
+ *     recreates the serializer registry, the binder registry, the {@link NatsIntroductionAdvice}, the
+ *     {@link JetStreamIntroductionAdvice} and the {@link NatsServiceIntroductionAdvice}, which cache what they send
+ *     by method. The beans that received them, the client beans and the consumer advices among them, are destroyed with
  *     them, as the dependency graph records, and the consumers are restarted. A serializer, binder or client created
  *     already whose class, or the factory that produces it, changed in place is recreated first, so that the new
  *     registries receive what its changed constructor or factory method makes now, not the instance made before.</li>
@@ -126,13 +127,13 @@ final class DevelopmentNatsReloader {
     /**
      * The stereotypes of a client.
      */
-    private static final List<Class<? extends Annotation>> CLIENTS = List.of(NatsClient.class, JetStreamClient.class);
+    private static final List<Class<? extends Annotation>> CLIENTS = List.of(NatsClient.class, JetStreamClient.class, NatsServiceClient.class);
 
     /**
      * The beans that cache what they were built from: the serializer and binder registries, which hold the beans
-     * registered when they were created, and the client advices, which cache the publisher state by method.
+     * registered when they were created, and the client advices, which cache what they send by method.
      */
-    private static final List<Class<?>> REGISTRIES = List.of(NatsMessageSerDesRegistry.class, NatsBinderRegistry.class, NatsIntroductionAdvice.class, JetStreamIntroductionAdvice.class);
+    private static final List<Class<?>> REGISTRIES = List.of(NatsMessageSerDesRegistry.class, NatsBinderRegistry.class, NatsIntroductionAdvice.class, JetStreamIntroductionAdvice.class, NatsServiceIntroductionAdvice.class);
 
     /**
      * The types of a class whose change makes the registries stale.

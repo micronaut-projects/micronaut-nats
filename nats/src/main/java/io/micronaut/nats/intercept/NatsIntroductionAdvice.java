@@ -20,14 +20,10 @@ import io.micronaut.aop.InterceptorBean;
 import io.micronaut.aop.MethodInterceptor;
 import io.micronaut.aop.MethodInvocationContext;
 import io.micronaut.context.BeanContext;
-import io.micronaut.context.env.Environment;
 import io.micronaut.core.convert.ConversionService;
 import io.micronaut.core.type.Argument;
 import io.micronaut.inject.ExecutableMethod;
-import io.micronaut.inject.qualifiers.Qualifiers;
 import io.micronaut.nats.annotation.NatsClient;
-import io.micronaut.nats.annotation.RequestTimeout;
-import io.micronaut.nats.connect.NatsConnectionFactoryConfig;
 import io.micronaut.nats.exception.NatsClientException;
 import io.micronaut.nats.observation.NatsObservers;
 import io.micronaut.nats.reactive.ReactivePublisher;
@@ -38,7 +34,6 @@ import io.nats.client.Message;
 import jakarta.inject.Inject;
 import jakarta.inject.Named;
 import jakarta.inject.Singleton;
-import org.reactivestreams.Publisher;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import reactor.core.publisher.Mono;
@@ -64,7 +59,9 @@ public class NatsIntroductionAdvice extends AbstractIntroductionAdvice implement
 
     private final Map<ExecutableMethod, StaticPublisherState> publisherCache = new ConcurrentHashMap<>();
 
-    private final Map<ExecutableMethod<?, ?>, Optional<Duration>> requestTimeouts = new ConcurrentHashMap<>();
+    private final Map<ExecutableMethod<?, ?>, Optional<Duration>> timeouts = new ConcurrentHashMap<>();
+
+    private final RequestTimeouts requestTimeouts;
 
     private final NatsObservers observers;
 
@@ -104,6 +101,7 @@ public class NatsIntroductionAdvice extends AbstractIntroductionAdvice implement
                                   @Named(TaskExecutors.BLOCKING) ExecutorService executorService,
                                   NatsObservers observers) {
         super(beanContext, executorService, conversionService, serDesRegistry);
+        this.requestTimeouts = new RequestTimeouts(beanContext, conversionService);
         this.observers = observers;
     }
 
@@ -131,8 +129,10 @@ public class NatsIntroductionAdvice extends AbstractIntroductionAdvice implement
                 String client = context.getDeclaringType().getSimpleName() + "." + context.getMethodName();
                 Mono<?> reactive;
                 if (rpc) {
+                    Duration timeout = timeouts.computeIfAbsent(context.getExecutableMethod(),
+                        method -> requestTimeouts.requestTimeout(method, publisherState.getConnection())).orElse(null);
                     reactive = NatsObservers.observed(
-                        Mono.from(publishAndReply(context.getExecutableMethod(), publisherState, message))
+                        Mono.from(RequestTimeouts.request(reactivePublisher, message, timeout))
                             .flatMap(response -> {
                                 Object deserialized =
                                     deserialize(response, publisherState.getDataType(),
@@ -182,44 +182,6 @@ public class NatsIntroductionAdvice extends AbstractIntroductionAdvice implement
         } else {
             return context.proceed();
         }
-    }
-
-    private Publisher<Message> publishAndReply(ExecutableMethod<?, ?> method, StaticPublisherState publisherState,
-                                               Message message) {
-        ReactivePublisher reactivePublisher = publisherState.getReactivePublisher();
-        return requestTimeouts
-            .computeIfAbsent(method, key -> requestTimeout(key, publisherState.getConnection()))
-            .map(timeout -> reactivePublisher.publishAndReply(message, timeout))
-            .orElseGet(() -> reactivePublisher.publishAndReply(message));
-    }
-
-    private Optional<Duration> requestTimeout(ExecutableMethod<?, ?> method, String connection) {
-        Optional<Duration> timeout = method.stringValue(RequestTimeout.class)
-            .map(value -> conversionService.convert(value, Duration.class)
-                .orElseThrow(() -> invalidRequestTimeout(method, value)))
-            .or(() -> connectionRequestTimeout(method, connection));
-        if (timeout.isPresent() && (timeout.get().isZero() || timeout.get().isNegative())) {
-            throw invalidRequestTimeout(method, timeout.get());
-        }
-        return timeout;
-    }
-
-    private Optional<Duration> connectionRequestTimeout(ExecutableMethod<?, ?> method, String connection) {
-        Optional<Duration> timeout = beanContext
-            .findBean(NatsConnectionFactoryConfig.class, Qualifiers.byName(connection))
-            .map(NatsConnectionFactoryConfig::getRequestTimeout);
-        if (timeout.isEmpty()) {
-            String property = NatsConnectionFactoryConfig.PREFIX + '.' + connection + ".request-timeout";
-            beanContext.getBean(Environment.class).getProperty(property, String.class).ifPresent(unconvertible -> {
-                throw invalidRequestTimeout(method, unconvertible);
-            });
-        }
-        return timeout;
-    }
-
-    private static NatsClientException invalidRequestTimeout(ExecutableMethod<?, ?> method, Object value) {
-        return new NatsClientException(
-            String.format("The request timeout [%s] of method [%s] is not a positive duration", value, method));
     }
 
     private Object deserialize(Message message, Argument<Object> dataType,

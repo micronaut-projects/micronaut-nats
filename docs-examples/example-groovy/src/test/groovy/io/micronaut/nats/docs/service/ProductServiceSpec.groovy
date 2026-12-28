@@ -1,6 +1,7 @@
 package io.micronaut.nats.docs.service
 
 import io.micronaut.context.annotation.Property
+import io.micronaut.nats.service.NatsServiceErrorException
 import io.micronaut.nats.testcontainers.Nats
 import io.micronaut.test.extensions.spock.annotation.MicronautTest
 import io.micronaut.test.support.TestPropertyProvider
@@ -15,6 +16,7 @@ import java.time.Duration
 @Property(name = "spec.name", value = "ProductServiceSpec")
 class ProductServiceSpec extends Specification implements TestPropertyProvider {
     @Inject Connection connection
+    @Inject ProductClient client
 
     void "test product service"() {
         expect:
@@ -26,6 +28,23 @@ class ProductServiceSpec extends Specification implements TestPropertyProvider {
         error.headers.getFirst("Nats-Service-Error-Code") == "404"
         error.headers.getFirst("Nats-Service-Error") == "No such product"
         // end::request[]
+    }
+
+    void "test product client"() {
+        // tag::client[]
+        when:
+        String product = client.find("apple")
+
+        then:
+        product == "A red apple"
+
+        when:
+        client.find("pear")
+
+        then:
+        NatsServiceErrorException exception = thrown()
+        exception.code == 404
+        // end::client[]
     }
 
     @Override

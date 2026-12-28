@@ -14,7 +14,8 @@
  * limitations under the License.
  */
 /**
- * Declarative NATS services, which answer requests and are found by NATS service discovery.
+ * Declarative NATS services, which answer requests and are found by NATS service discovery, and what their clients
+ * throw when a service replies with an error.
  *
  * @since 5.2.0
  */

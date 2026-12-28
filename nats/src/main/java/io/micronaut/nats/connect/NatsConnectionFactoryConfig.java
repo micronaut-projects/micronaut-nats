@@ -213,7 +213,8 @@ public class NatsConnectionFactoryConfig {
     }
 
     /**
-     * @return how long {@code @NatsClient} methods wait for a reply, or {@code null} to leave it to jnats
+     * @return how long {@code @NatsClient} and {@code @NatsServiceClient} methods wait for a reply, or {@code null} to
+     * leave it to jnats
      * @since 5.2.0
      */
     public @Nullable Duration getRequestTimeout() {
@@ -221,9 +222,9 @@ public class NatsConnectionFactoryConfig {
     }
 
     /**
-     * @param requestTimeout how long {@code @NatsClient} methods wait for a reply, unless they or their type have a
-     *                       {@code @RequestTimeout}. It has to be positive. Without it, jnats cancels a request that is
-     *                       still waiting at its request cleanup interval.
+     * @param requestTimeout how long {@code @NatsClient} and {@code @NatsServiceClient} methods wait for a reply,
+     *                       unless they or their type have a {@code @RequestTimeout}. It has to be positive. Without it,
+     *                       jnats cancels a request that is still waiting at its request cleanup interval.
      * @since 5.2.0
      */
     public void setRequestTimeout(@Nullable Duration requestTimeout) {

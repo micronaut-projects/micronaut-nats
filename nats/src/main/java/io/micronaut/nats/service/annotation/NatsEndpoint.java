@@ -30,6 +30,8 @@ import static java.lang.annotation.RetentionPolicy.RUNTIME;
  * Makes a method of a {@link NatsService} an endpoint, which replies to each request with what the method returns. It
  * can be declared on the method of an interface that the service implements. The reply to a method that returns nothing
  * or {@code null} is empty. A {@link io.nats.client.Subscription} argument is not supported.
+ * <p>
+ * On a method of a {@link NatsServiceClient} it declares the request that the method sends.
  *
  * @since 5.2.0
  */
