@@ -34,6 +34,8 @@ class RpcSpec extends AbstractNatsTest {
         //rpc calls
         Mono.from(producer.rpcCall("hello")).block() == "HELLO"
         Mono.from(producer.rpcCall(null)).block() == null
+        producer.rpcCallAsync("hello").get(3, TimeUnit.SECONDS) == "HELLO"
+        producer.rpcCallAsync(null).get(3, TimeUnit.SECONDS) == null
         producer.rpcCallAsCompletable("hello")
 
         // no rpc calls

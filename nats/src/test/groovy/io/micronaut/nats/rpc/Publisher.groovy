@@ -22,6 +22,8 @@ import io.micronaut.nats.annotation.Subject
 import io.reactivex.rxjava3.core.Completable
 import reactor.core.publisher.Mono
 
+import java.util.concurrent.CompletableFuture
+
 /**
  *
  * @author jgrimm
@@ -32,6 +34,9 @@ interface Publisher {
 
     @Subject("rpc")
     org.reactivestreams.Publisher<String> rpcCall(String data)
+
+    @Subject("rpc")
+    CompletableFuture<String> rpcCallAsync(String data)
 
     @Subject("rpc")
     Completable rpcCallAsCompletable(String data)
