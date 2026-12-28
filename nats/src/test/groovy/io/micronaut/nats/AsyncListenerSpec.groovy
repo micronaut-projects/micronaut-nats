@@ -125,7 +125,8 @@ class AsyncListenerSpec extends AbstractNatsTest {
 
     void "closing the consumers cancels the publisher of #subject, which runs on an executor"() {
         given:
-        ApplicationContext context = startContext("nats.default.use-dispatcher-with-executor": true)
+        ApplicationContext context = startContext("nats.default.use-dispatcher-with-executor": true,
+                "micronaut.executors.consumer.type": "fixed", "micronaut.executors.consumer.n-threads": 20)
         Connection connection = context.getBean(Connection)
         AsyncConsumer consumer = context.getBean(AsyncConsumer)
         assert connection.options.useDispatcherWithExecutor()
