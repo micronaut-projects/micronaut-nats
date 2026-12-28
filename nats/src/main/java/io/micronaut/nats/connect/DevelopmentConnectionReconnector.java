@@ -39,6 +39,7 @@ import io.nats.client.KeyValueManagement;
 import io.nats.client.ObjectStore;
 import io.nats.client.ObjectStoreManagement;
 import io.nats.client.OrderedConsumerContext;
+import io.nats.service.Discovery;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -53,7 +54,8 @@ import java.util.List;
  * generation has retained its connection already, and the new one adopts it under the definition that would connect
  * again, without calling it, so the listener would never see that connection. The adopted connection is recreated:
  * it is closed, and the definition connects again, with the listener applied. What the context made over it before
- * this bean, the JetStream beans, the client advices and the consumer advices, is made again over the new connection.
+ * this bean, the JetStream beans, the discovery bean, the client advices and the consumer advices, is made again over
+ * the new connection.
  * It is created before the other beans created at startup, those that ask to be created first aside, so that what
  * they look up or publish with is made over the new connection. A client called by a bean created before it publishes
  * on the new connection too, its advice being made again, but a key-value or object store handle or a consumer context
@@ -79,16 +81,17 @@ final class DevelopmentConnectionReconnector {
     private static final Logger LOG = LoggerFactory.getLogger(DevelopmentConnectionReconnector.class);
 
     /**
-     * What is made over a connection, in the order it is made again: the JetStream beans, the client advices, that of
-     * the service clients among them, which cache by method the publisher they looked up on the connection, so that a
-     * client called before this bean publishes on the new connection, then the consumer advices and the processor of
-     * the services.
+     * What is made over a connection, in the order it is made again: the JetStream beans, the discovery bean, the
+     * client advices, that of the service clients among them, which cache by method the publisher they looked up on the
+     * connection, so that a client called before this bean publishes on the new connection, then the consumer advices
+     * and the processor of the services.
      */
     private static final List<Class<?>> OVER_THE_CONNECTION = List.of(
         JetStream.class, JetStreamManagement.class, KeyValue.class, KeyValueManagement.class, ObjectStore.class,
-        ObjectStoreManagement.class, ConsumerContext.class, OrderedConsumerContext.class, NatsIntroductionAdvice.class,
-        NatsServiceIntroductionAdvice.class, JetStreamIntroductionAdvice.class, NatsConsumerAdvice.class,
-        JetStreamPushConsumerAdvice.class, JetStreamConsumerAdvice.class, NatsServiceProcessor.class);
+        ObjectStoreManagement.class, ConsumerContext.class, OrderedConsumerContext.class, Discovery.class,
+        NatsIntroductionAdvice.class, NatsServiceIntroductionAdvice.class, JetStreamIntroductionAdvice.class,
+        NatsConsumerAdvice.class, JetStreamPushConsumerAdvice.class, JetStreamConsumerAdvice.class,
+        NatsServiceProcessor.class);
 
     /**
      * @param beanContext The context

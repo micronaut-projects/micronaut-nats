@@ -115,6 +115,8 @@ public class NatsConnectionFactoryConfig {
 
     private String servicePrefix = Service.RESERVED_SERVICE_PREFIX_TOKEN;
 
+    private DiscoveryConfiguration discovery = new DiscoveryConfiguration();
+
     /**
      * Further connection options of {@link Options.Builder}. Options which are covered by the explicit properties of
      * this class, or which require a runtime object (executors, listeners, handlers, factories), are excluded.
@@ -456,6 +458,72 @@ public class NatsConnectionFactoryConfig {
     @ConfigurationProperties("jetstream")
     public void setJetstream(@Nullable JetStreamConfiguration jetstream) {
         this.jetstream = jetstream;
+    }
+
+    /**
+     * @return how the NATS services of this connection are discovered
+     * @since 5.2.0
+     */
+    public DiscoveryConfiguration getDiscovery() {
+        return discovery;
+    }
+
+    /**
+     * @param discovery how the NATS services of this connection are discovered, {@code null} for the defaults
+     * @since 5.2.0
+     */
+    @ConfigurationProperties("discovery")
+    public void setDiscovery(@Nullable DiscoveryConfiguration discovery) {
+        this.discovery = discovery != null ? discovery : new DiscoveryConfiguration();
+    }
+
+    /**
+     * How the NATS services of a connection are discovered.
+     *
+     * @since 5.2.0
+     */
+    @ConfigurationProperties("discovery")
+    public static class DiscoveryConfiguration {
+
+        private Duration maxWait = Duration.ofSeconds(1);
+
+        private int maxResults = 100;
+
+        /**
+         * @return how long a discovery request waits for the replies, 1s by default
+         */
+        public Duration getMaxWait() {
+            return maxWait;
+        }
+
+        /**
+         * @param maxWait how long a discovery request waits for the replies, {@code 1s} by default. It has to be at
+         *                least one millisecond.
+         */
+        public void setMaxWait(Duration maxWait) {
+            if (maxWait.toMillis() < 1) {
+                throw new ConfigurationException("The discovery max-wait has to be at least 1ms, not " + maxWait);
+            }
+            this.maxWait = maxWait;
+        }
+
+        /**
+         * @return the number of replies after which a discovery request no longer waits, 100 by default
+         */
+        public int getMaxResults() {
+            return maxResults;
+        }
+
+        /**
+         * @param maxResults the number of replies after which a discovery request no longer waits, {@code 100} by
+         *                   default. It has to be positive.
+         */
+        public void setMaxResults(int maxResults) {
+            if (maxResults < 1) {
+                throw new ConfigurationException("The discovery max-results has to be positive, not " + maxResults);
+            }
+            this.maxResults = maxResults;
+        }
     }
 
     /**

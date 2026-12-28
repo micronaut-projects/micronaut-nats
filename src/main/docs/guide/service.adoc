@@ -163,6 +163,29 @@ nats service request ProductService find apple
 
 These commands only find services with the default <<config, service prefix>>.
 
+An application finds them with the link:{apinats}/io/nats/service/Discovery.html[Discovery] bean of a connection, which uses the service prefix of that connection:
+
+[source,java]
+----
+@Singleton
+public class ProductStats {
+
+    private final Discovery discovery;
+
+    public ProductStats(Discovery discovery) {
+        this.discovery = discovery;
+    }
+
+    public List<StatsResponse> products() {
+        return discovery.stats("ProductService");
+    }
+}
+----
+
+The bean is that of the default connection. `@Named("server1")` selects another one.
+
+A call that lists services waits the whole `max-wait` for replies, unless `max-results` of them arrive or nobody listens, see <<discoveryConfiguration, Service discovery>>. It blocks, so don't call it on the event loop. With `no-echo`, a connection doesn't find its own services.
+
 == Graceful shutdown
 
 By default the endpoints are closed at once when the application shuts down, and the requests which are buffered and not yet processed get no reply. With the graceful shutdown of Micronaut enabled, see <<consumerMethods, Graceful shutdown>>, the discovery of a service is stopped first, so that it is not found anymore, and the buffered requests are then processed and replied to for at most the `grace-period`.
