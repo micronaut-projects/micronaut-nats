@@ -35,6 +35,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.locks.ReentrantLock;
 
 /**
@@ -60,6 +61,8 @@ public final class DispatcherDrain {
     private final String description;
     private final Runnable stopConsuming;
     private final Runnable closeConsumer;
+    private final boolean handlesEveryDelivery;
+    private final AtomicLong handled = new AtomicLong();
     private final AtomicInteger active = new AtomicInteger();
     private final AtomicBoolean draining = new AtomicBoolean();
     private final AtomicBoolean flushing = new AtomicBoolean();
@@ -69,7 +72,9 @@ public final class DispatcherDrain {
     private volatile boolean closed;
 
     /**
-     * A drain of a consumer which consists of the dispatcher only.
+     * A drain of a consumer which consists of the dispatcher only. Every message which the dispatcher delivers has to
+     * reach the {@link #counting(MessageHandler) counting} handler, so that the drain also waits for those which are
+     * still on their way to it in the executor.
      *
      * @param connection       The connection of the dispatcher
      * @param dispatcher       The dispatcher
@@ -87,10 +92,13 @@ public final class DispatcherDrain {
         this.description = description;
         this.stopConsuming = () -> { };
         this.closeConsumer = this::closeDispatcher;
+        this.handlesEveryDelivery = true;
     }
 
     /**
-     * A drain of a consumer which consumes with something on top of the dispatcher.
+     * A drain of a consumer which consumes with something on top of the dispatcher, which can keep messages, such as
+     * the status messages of JetStream, from the {@link #counting(MessageHandler) counting} handler. The drain waits
+     * for the handlers which have started.
      *
      * @param connection       The connection of the dispatcher
      * @param dispatcher       The dispatcher
@@ -112,6 +120,7 @@ public final class DispatcherDrain {
         this.description = description;
         this.stopConsuming = stopConsuming;
         this.closeConsumer = closeConsumer;
+        this.handlesEveryDelivery = false;
     }
 
     /**
@@ -150,7 +159,7 @@ public final class DispatcherDrain {
      * @since 5.2.0
      */
     public long activeTasks() {
-        return Math.max(0, dispatcher.getPendingMessageCount()) + active.get();
+        return Math.max(0, dispatcher.getPendingMessageCount()) + unfinished();
     }
 
     /**
@@ -176,10 +185,14 @@ public final class DispatcherDrain {
                 handler.onMessage(message);
             }
         } finally {
-            if (active.decrementAndGet() == 0) {
-                completeWhenIdle();
-            }
+            handled.incrementAndGet();
+            active.decrementAndGet();
+            completeWhenIdle();
         }
+    }
+
+    private long unfinished() {
+        return handlesEveryDelivery ? Math.max(0, dispatcher.getDeliveredCount() - handled.get()) : active.get();
     }
 
     private void drainQueue() {
@@ -211,7 +224,7 @@ public final class DispatcherDrain {
     }
 
     private void completeWhenIdle() {
-        if (queueDrained && active.get() == 0 && flushing.compareAndSet(false, true)) {
+        if (queueDrained && unfinished() == 0 && flushing.compareAndSet(false, true)) {
             submit(blockingExecutor, this::flush, this::completeDrain);
         }
     }

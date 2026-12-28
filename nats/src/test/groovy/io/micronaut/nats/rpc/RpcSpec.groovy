@@ -2,6 +2,8 @@ package io.micronaut.nats.rpc
 
 import io.micronaut.context.ApplicationContext
 import io.micronaut.context.annotation.Requires
+import io.micronaut.context.event.BeanCreatedEvent
+import io.micronaut.context.event.BeanCreatedEventListener
 import io.micronaut.core.serialize.exceptions.SerializationException
 import io.micronaut.nats.AbstractNatsTest
 import io.micronaut.nats.annotation.NatsListener
@@ -11,19 +13,26 @@ import io.micronaut.nats.exception.NatsConnectionClosingException
 import io.micronaut.nats.exception.NatsNoRespondersException
 import io.micronaut.nats.exception.NatsRequestException
 import io.micronaut.nats.exception.NatsRequestTimeoutException
+import io.micronaut.runtime.graceful.GracefulShutdownCapable
+import io.micronaut.scheduling.TaskExecutors
 import io.nats.client.Connection
 import io.nats.client.JetStreamStatusException
 import io.nats.client.Nats
 import io.nats.client.Subscription
+import jakarta.inject.Singleton
 import reactor.core.publisher.Mono
 import spock.util.concurrent.PollingConditions
 
 import java.time.Duration
+import java.util.concurrent.AbstractExecutorService
 import java.util.concurrent.CancellationException
 import java.util.concurrent.CompletableFuture
+import java.util.concurrent.CompletionStage
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.ExecutionException
+import java.util.concurrent.ExecutorService
+import java.util.concurrent.Future
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.TimeoutException
 
@@ -183,6 +192,7 @@ class RpcSpec extends AbstractNatsTest {
         Connection connection = context.getBean(Connection)
         Connection client = Nats.connect("nats://localhost:${natsContainer.getMappedPort(4222)}")
         List<String> subjects = (1..5).collect { "rpc.slow$it".toString() }
+        connection.flush(Duration.ofSeconds(5))
 
         when:
         subjects.each { subject -> (1..3).each { client.publish(subject, "$it".toString().bytes) } }
@@ -190,7 +200,7 @@ class RpcSpec extends AbstractNatsTest {
 
         then:
         new PollingConditions(timeout: 10).eventually { assert connection.statistics.inMsgs == 20 }
-        listener.received.size() < 15
+        listener.received.empty
 
         when:
         long started = System.nanoTime()
@@ -209,6 +219,33 @@ class RpcSpec extends AbstractNatsTest {
         client.close()
     }
 
+    void "a graceful shutdown waits for a request which the executor has not passed to the method yet"() {
+        given:
+        ApplicationContext context = startContext(
+                "consumer": "delayed",
+                "nats.default.use-dispatcher-with-executor": true,
+                "micronaut.lifecycle.graceful-shutdown.enabled": true)
+        DelayingExecutorListener executors = context.getBean(DelayingExecutorListener)
+        context.getBean(Connection).flush(Duration.ofSeconds(5))
+        Connection client = Nats.connect("nats://localhost:${natsContainer.getMappedPort(4222)}")
+
+        when:
+        def reply = client.request("rpc.delayed", "last".bytes)
+
+        then:
+        executors.held.await(10, TimeUnit.SECONDS)
+
+        when:
+        context.close()
+
+        then:
+        new String(reply.get(5, TimeUnit.SECONDS).data) == "LAST"
+
+        cleanup:
+        executors.release.countDown()
+        client.close()
+    }
+
     void "a method which exceeds the grace period does not hold up the shutdown"() {
         given:
         ApplicationContext context = startContext(
@@ -216,6 +253,7 @@ class RpcSpec extends AbstractNatsTest {
                 "micronaut.lifecycle.graceful-shutdown.enabled": true,
                 "micronaut.lifecycle.graceful-shutdown.grace-period": "1s")
         BlockingListener listener = context.getBean(BlockingListener)
+        context.getBean(Connection).flush(Duration.ofSeconds(5))
         Connection client = Nats.connect("nats://localhost:${natsContainer.getMappedPort(4222)}")
 
         when:
@@ -254,9 +292,17 @@ class RpcSpec extends AbstractNatsTest {
     @Requires(property = "spec.name", value = "RpcSpec")
     @Requires(property = "consumer", value = "slow")
     @NatsListener
-    static class SlowListener {
+    static class SlowListener implements GracefulShutdownCapable {
 
         final List<String> received = new CopyOnWriteArrayList<>()
+
+        final CountDownLatch shutdownStarted = new CountDownLatch(1)
+
+        @Override
+        CompletionStage<?> shutdownGracefully() {
+            shutdownStarted.countDown()
+            return CompletableFuture.completedFuture(null)
+        }
 
         @Subject("rpc.slow1")
         String receive1(String data) {
@@ -284,9 +330,71 @@ class RpcSpec extends AbstractNatsTest {
         }
 
         private String receive(String subject, String data) {
-            sleep 200
+            shutdownStarted.await(30, TimeUnit.SECONDS)
+            sleep 100
             received << "$subject:$data".toString()
             return data.toUpperCase()
+        }
+    }
+
+    @Requires(property = "spec.name", value = "RpcSpec")
+    @Requires(property = "consumer", value = "delayed")
+    @NatsListener
+    static class DelayedListener {
+
+        @Subject("rpc.delayed")
+        String receive(String data) {
+            return data.toUpperCase()
+        }
+    }
+
+    @Requires(property = "spec.name", value = "RpcSpec")
+    @Requires(property = "consumer", value = "delayed")
+    @Singleton
+    static class DelayingExecutorListener implements BeanCreatedEventListener<ExecutorService>, GracefulShutdownCapable {
+
+        final CountDownLatch held = new CountDownLatch(1)
+
+        final CountDownLatch release = new CountDownLatch(1)
+
+        @Override
+        ExecutorService onCreated(BeanCreatedEvent<ExecutorService> event) {
+            return event.beanIdentifier.name == TaskExecutors.MESSAGE_CONSUMER
+                    ? new DelayingExecutor(event.bean, held, release)
+                    : event.bean
+        }
+
+        @Override
+        CompletionStage<?> shutdownGracefully() {
+            CompletableFuture.delayedExecutor(1, TimeUnit.SECONDS).execute { release.countDown() }
+            return CompletableFuture.completedFuture(null)
+        }
+    }
+
+    static class DelayingExecutor extends AbstractExecutorService {
+
+        @Delegate(interfaces = false, includes = ["shutdown", "shutdownNow", "isShutdown", "isTerminated", "awaitTermination"])
+        private final ExecutorService delegate
+        private final CountDownLatch held
+        private final CountDownLatch release
+
+        DelayingExecutor(ExecutorService delegate, CountDownLatch held, CountDownLatch release) {
+            this.delegate = delegate
+            this.held = held
+            this.release = release
+        }
+
+        @Override
+        void execute(Runnable task) {
+            if (task instanceof Future || held.count == 0) {
+                delegate.execute(task)
+                return
+            }
+            delegate.execute {
+                held.countDown()
+                release.await(30, TimeUnit.SECONDS)
+                task.run()
+            }
         }
     }
 
