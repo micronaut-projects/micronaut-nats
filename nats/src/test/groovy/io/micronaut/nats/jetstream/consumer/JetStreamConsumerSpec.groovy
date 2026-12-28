@@ -19,6 +19,7 @@ import io.micronaut.context.ApplicationContext
 import io.micronaut.context.annotation.Requires
 import io.micronaut.context.event.ApplicationEventListener
 import io.micronaut.context.event.ShutdownEvent
+import io.micronaut.context.exceptions.ConfigurationException
 import io.micronaut.core.order.Ordered
 import io.micronaut.nats.jetstream.AbstractJetstreamTest
 import io.micronaut.nats.jetstream.JetStreamConsumerRegistry
@@ -32,7 +33,10 @@ import io.nats.client.Connection
 import io.nats.client.JetStream
 import io.nats.client.JetStreamManagement
 import io.nats.client.Nats
+import io.nats.client.api.ConsumerConfiguration
 import io.nats.client.api.ConsumerInfo
+import io.nats.client.api.StorageType
+import io.nats.client.api.StreamConfiguration
 import jakarta.inject.Singleton
 import spock.lang.Unroll
 import spock.util.concurrent.PollingConditions
@@ -208,6 +212,44 @@ class JetStreamConsumerSpec extends AbstractJetstreamTest {
         context.close()
     }
 
+    void "a consumer name on two streams is only unique together with its stream"() {
+        given:
+        withServer { JetStreamManagement jsm ->
+            jsm.addStream(StreamConfiguration.builder()
+                    .name("gadgets")
+                    .subjects("gadget.>")
+                    .storageType(StorageType.Memory)
+                    .build())
+            jsm.addOrUpdateConsumer("gadgets", ConsumerConfiguration.builder()
+                    .durable("twin")
+                    .build())
+        }
+        ApplicationContext context = startContext(
+                "consumer": "twin",
+                (CONSUMERS + ".twin.filter-subject"): "subject.twin")
+        JetStreamConsumerRegistry registry = context.getBean(JetStreamConsumerRegistry)
+        ZonedDateTime until = ZonedDateTime.now().plusMinutes(5)
+
+        when:
+        registry.pause("twin", until)
+
+        then:
+        ConfigurationException e = thrown()
+        e.message.contains("The consumer 'twin' on connection 'default' is declared for the streams [widgets, gadgets]")
+        !consumerInfo("twin", "widgets").paused
+        !consumerInfo("twin", "gadgets").paused
+
+        when:
+        registry.pause("default", "gadgets", "twin", until)
+
+        then:
+        consumerInfo("twin", "gadgets").paused
+        !consumerInfo("twin", "widgets").paused
+
+        cleanup:
+        context.close()
+    }
+
     @Unroll
     void "messages which a shutdown does not process stay unacknowledged, graceful shutdown enabled: #graceful"() {
         given:
@@ -242,10 +284,14 @@ class JetStreamConsumerSpec extends AbstractJetstreamTest {
         graceful << [true, false]
     }
 
-    private static ConsumerInfo consumerInfo(String consumer) {
+    private static ConsumerInfo consumerInfo(String consumer, String stream = "widgets") {
+        withServer { JetStreamManagement jsm -> jsm.getConsumerInfo(stream, consumer) }
+    }
+
+    private static <T> T withServer(Closure<T> action) {
         Connection connection = Nats.connect("nats://localhost:${natsContainer.getMappedPort(4222)}")
         try {
-            return connection.jetStreamManagement().getConsumerInfo("widgets", consumer)
+            return action.call(connection.jetStreamManagement())
         } finally {
             connection.close()
         }
@@ -290,6 +336,16 @@ class JetStreamConsumerSpec extends AbstractJetstreamTest {
         @JetStreamConsumer("controlled")
         void receive(byte[] data) {
             received << new String(data)
+        }
+    }
+
+    @Requires(property = "spec.name", value = "JetStreamConsumerSpec")
+    @Requires(property = "consumer", value = "twin")
+    @JetStreamListener
+    static class ExternalTwinListener {
+
+        @JetStreamConsumer(value = "twin", stream = "gadgets")
+        void receive(byte[] data) {
         }
     }
 
