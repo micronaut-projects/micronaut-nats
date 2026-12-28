@@ -123,9 +123,6 @@ Options which require objects at runtime are registered with the connection when
 |link:{apinats}/io/nats/client/AuthHandler.html[AuthHandler]
 |Authentication, for example with an NKey or a JWT from a secret store
 
-|`Supplier<char[]>`, with `@Named`
-|Supplies the token to authenticate with
-
 |link:{apinats}/io/nats/client/impl/SSLContextFactory.html[SSLContextFactory]
 |Creates the `SSLContext`. The connection then requires TLS.
 
@@ -159,11 +156,22 @@ public class VaultAuthHandler implements AuthHandler {
 
 Several `ConnectionListener`, `ErrorListener` or `ReadListener` beans are all called, in the order of the beans. Of the other types a connection uses one bean: a bean named like the connection is preferred to one without a name, and a `@Primary` bean to the others.
 
-* An `AuthHandler` or token supplier is not used for a connection with configured authentication (`credentials`, `nkey-seed`, `token`, `username`, or credentials in a server URL), and an `SSLContextFactory` is not used for a connection with a `tls` configuration.
-* A `Supplier<char[]>` without a name is never used, as it may supply a secret that is not meant for NATS.
-* A connection uses either an `AuthHandler` or a token supplier. A token supplier is preferred to an `AuthHandler` without a name, and it is an error when both are named like the connection.
-* With several connections, a `ServerPool` has to be named or a `@Prototype`, as each connection needs its own. A `StatisticsCollector` singleton without a name collects the sum of all connections.
+* An `AuthHandler` is not used for a connection with configured authentication (`credentials`, `nkey-seed`, `token`, `token-supplier`, `username`, or credentials in a server URL), and an `SSLContextFactory` is not used for a connection with a `tls` configuration.
+* With several connections, a `ServerPool` has to be named or a `@Prototype`, as each connection needs its own. Otherwise the connections fail to be created. A `StatisticsCollector` singleton without a name collects the sum of all connections.
 * A bean that is registered with a connection can not have that `Connection`, or a client that uses it, injected directly. Inject a `Provider` instead. For the same reason it can not be annotated with `@Requires(beans = Connection.class)`, use `@Requires(beans = NatsConnectionFactoryConfig.class)`.
+
+A token can be supplied by a bean of type `Supplier<char[]>`. As such a bean may supply any secret, a connection uses it only when its name is configured:
+
+[configuration]
+----
+nats:
+  default:
+    addresses:
+      - "nats://localhost:4222"
+    token-supplier: nats-token # <1>
+----
+
+<1> The name of the bean, given with `@Named("nats-token")`
 
 An NKey seed, and the JWT that belongs to it, can also be configured directly:
 

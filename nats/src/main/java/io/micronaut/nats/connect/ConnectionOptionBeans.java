@@ -19,6 +19,7 @@ import io.micronaut.context.BeanContext;
 import io.micronaut.context.BeanRegistration;
 import io.micronaut.context.Qualifier;
 import io.micronaut.context.annotation.Primary;
+import io.micronaut.context.annotation.Prototype;
 import io.micronaut.context.exceptions.ConfigurationException;
 import io.micronaut.context.exceptions.NonUniqueBeanException;
 import io.micronaut.core.annotation.AnnotationUtil;
@@ -26,6 +27,7 @@ import io.micronaut.core.annotation.Internal;
 import io.micronaut.core.naming.Named;
 import io.micronaut.core.order.OrderUtil;
 import io.micronaut.core.type.Argument;
+import io.micronaut.core.value.PropertyResolver;
 import io.micronaut.inject.BeanDefinition;
 import io.nats.client.AuthHandler;
 import io.nats.client.ConnectionListener;
@@ -40,9 +42,12 @@ import org.jspecify.annotations.Nullable;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Objects;
+import java.util.Set;
 import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.function.Supplier;
+import java.util.stream.Collectors;
 
 /**
  * Registers the jnats runtime objects that are defined as beans with the options of a connection. A bean named like
@@ -60,7 +65,9 @@ final class ConnectionOptionBeans {
     private static final List<Argument<?>> TYPES = List.of(
         Argument.of(ConnectionListener.class), Argument.of(ErrorListener.class), Argument.of(ReadListener.class),
         Argument.of(StatisticsCollector.class), Argument.of(AuthHandler.class), Argument.of(SSLContextFactory.class),
-        Argument.of(ReconnectDelayHandler.class), Argument.of(ServerPool.class), TOKEN_SUPPLIER);
+        Argument.of(ReconnectDelayHandler.class), Argument.of(ServerPool.class));
+
+    private static final String REGISTERED = " is registered with the NATS connection";
 
     private final BeanContext beanContext;
     private final NatsConnectionFactoryConfig config;
@@ -75,18 +82,35 @@ final class ConnectionOptionBeans {
     }
 
     /**
-     * Whether a bean may be registered with a connection.
+     * Whether a bean is registered with a configured connection.
      *
      * @param beanContext The context
      * @return Which bean, or {@code null} if there is none
      */
     static @Nullable String firstOf(BeanContext beanContext) {
-        for (Argument<?> type : TYPES) {
-            for (BeanDefinition<?> definition : definitionsOf(beanContext, type)) {
-                return definition.getBeanType().getName() + " is registered with the NATS connection";
+        Set<String> connections = connections(beanContext);
+        for (String connection : connections) {
+            String property = NatsConnectionFactoryConfig.PREFIX + '.' + connection + ".token-supplier";
+            if (beanContext instanceof PropertyResolver properties && properties.containsProperty(property)) {
+                return "the token supplier of " + property + REGISTERED;
             }
         }
-        return null;
+        return TYPES.stream()
+            .flatMap(type -> definitionsOf(beanContext, type).stream())
+            .filter(definition -> {
+                String name = nameOf(definition);
+                return name == null || connections.contains(name);
+            })
+            .findFirst()
+            .map(definition -> definition.getBeanType().getName() + REGISTERED)
+            .orElse(null);
+    }
+
+    private static Set<String> connections(BeanContext beanContext) {
+        return beanContext.getBeanDefinitions(NatsConnectionFactoryConfig.class).stream()
+            .map(ConnectionOptionBeans::nameOf)
+            .filter(Objects::nonNull)
+            .collect(Collectors.toSet());
     }
 
     /**
@@ -102,7 +126,7 @@ final class ConnectionOptionBeans {
         combined(ReadListener.class, CompositeReadListener::new, builder::readListener);
         single(Argument.of(StatisticsCollector.class), builder::statisticsCollector);
         single(Argument.of(ReconnectDelayHandler.class), builder::reconnectDelayHandler);
-        single(Argument.of(ServerPool.class), builder::serverPool);
+        serverPool(builder);
         if (!isAuthenticated(configured)) {
             authentication(builder);
         }
@@ -111,28 +135,51 @@ final class ConnectionOptionBeans {
         }
     }
 
-    private static boolean isAuthenticated(Options options) {
-        return options.getAuthHandler() != null || options.getUsernameChars() != null || options.getTokenChars() != null
+    private boolean isAuthenticated(Options options) {
+        return options.getAuthHandler() != null || options.getUsernameChars() != null || config.hasToken()
             || options.getNatsServerUris().stream().anyMatch(uri -> uri.getConnectUserInfo() != null);
     }
 
-    /**
-     * Registers either a token supplier or an authentication handler: a connection with both would send the
-     * credentials of both to the server. A token supplier is always named, so it is preferred to a handler without a
-     * name.
-     */
     private void authentication(Options.Builder builder) {
-        BeanDefinition<Supplier<char[]>> tokenSupplier = select(TOKEN_SUPPLIER);
-        BeanDefinition<AuthHandler> authHandler = select(Argument.of(AuthHandler.class));
-        if (tokenSupplier != null && authHandler != null && nameOf(authHandler) != null) {
-            throw new ConfigurationException("The NATS connection '" + config.getName()
-                + "' has both an AuthHandler and a token supplier bean of its name");
+        String tokenSupplier = config.tokenSupplierName();
+        if (tokenSupplier == null) {
+            single(Argument.of(AuthHandler.class), builder::authHandler);
+        } else {
+            builder.tokenSupplier(beanContext.getBean(tokenSupplierOf(tokenSupplier)));
         }
-        if (tokenSupplier != null) {
-            builder.tokenSupplier(beanContext.getBean(tokenSupplier));
-        } else if (authHandler != null) {
-            builder.authHandler(beanContext.getBean(authHandler));
+    }
+
+    /**
+     * A supplier is not a type of NATS, and the context may hold one that supplies another secret: a connection uses
+     * only the one its configuration names.
+     */
+    private BeanDefinition<Supplier<char[]>> tokenSupplierOf(String name) {
+        return definitionsOf(beanContext, TOKEN_SUPPLIER).stream()
+            .filter(definition -> suppliesCharacters(definition) && name.equals(nameOf(definition)))
+            .findFirst()
+            .orElseThrow(() -> new ConfigurationException("The token supplier '" + name + "' of the NATS connection '"
+                + config.getName() + "' is not a bean of type Supplier<char[]>"));
+    }
+
+    /**
+     * Registers the server pool. A connection initializes its pool with its own servers, so connections can not share
+     * one.
+     */
+    private void serverPool(Options.Builder builder) {
+        BeanDefinition<ServerPool> definition = select(Argument.of(ServerPool.class));
+        if (definition == null) {
+            return;
         }
+        if (nameOf(definition) == null && isShared(definition) && connections(beanContext).size() > 1) {
+            throw new ConfigurationException("The ServerPool " + definition.getBeanType().getName()
+                + " can not be shared by several NATS connections, name it like its connection or make it a @Prototype");
+        }
+        builder.serverPool(beanContext.getBean(definition));
+    }
+
+    private static boolean isShared(BeanDefinition<?> definition) {
+        return definition.isSingleton()
+            || definition.getScopeName().filter(scope -> !scope.equals(Prototype.class.getName())).isPresent();
     }
 
     private <T> void combined(Class<T> type, Function<List<T>, T> composite, Consumer<T> option) {
@@ -188,12 +235,11 @@ final class ConnectionOptionBeans {
     }
 
     /**
-     * The definitions of a type. A supplier is not a type of NATS, and the context may hold one that supplies another
-     * secret, which must not be sent to a server: it is a token supplier only when it is named.
+     * The beans of a type, without those that are only indexed as the type and do not implement it.
      */
     private static <T> List<BeanDefinition<T>> definitionsOf(BeanContext beanContext, Argument<T> type) {
         return beanContext.getBeanDefinitions(type).stream()
-            .filter(definition -> type != TOKEN_SUPPLIER || (suppliesCharacters(definition) && nameOf(definition) != null))
+            .filter(definition -> definition.isCandidateBean(type))
             .toList();
     }
 

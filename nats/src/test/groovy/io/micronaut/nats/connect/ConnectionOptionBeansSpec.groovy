@@ -5,6 +5,7 @@ import io.micronaut.context.annotation.EachBean
 import io.micronaut.context.annotation.Factory
 import io.micronaut.context.annotation.Parameter
 import io.micronaut.context.annotation.Requires
+import io.micronaut.context.exceptions.ConfigurationException
 import io.micronaut.core.annotation.Order
 import io.micronaut.inject.qualifiers.Qualifiers
 import io.micronaut.nats.AbstractNatsTest
@@ -16,12 +17,17 @@ import io.nats.client.NKey
 import io.nats.client.Options
 import io.nats.client.ReadListener
 import io.nats.client.ReconnectDelayHandler
+import io.nats.client.ServerPool
+import io.nats.client.impl.NatsServerPool
 import io.nats.client.impl.SSLContextFactory
 import io.nats.client.impl.SSLContextFactoryProperties
 import jakarta.inject.Named
 import jakarta.inject.Singleton
 import spock.util.concurrent.PollingConditions
 
+import java.lang.reflect.InvocationHandler
+import java.lang.reflect.Method
+import java.lang.reflect.Proxy
 import java.time.Duration
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.function.Supplier
@@ -33,7 +39,8 @@ class ConnectionOptionBeansSpec extends AbstractNatsTest {
     void "beans are registered with the connections they apply to"() {
         given:
         ApplicationContext context = startContext([
-                "nats.other.addresses": ["nats://localhost:${natsContainer.getMappedPort(4222)}"],
+                "nats.other.addresses"     : ["nats://localhost:${natsContainer.getMappedPort(4222)}"],
+                "nats.other.token-supplier": "nats-token",
         ])
         Received received = context.getBean(Received)
 
@@ -58,7 +65,7 @@ class ConnectionOptionBeansSpec extends AbstractNatsTest {
         and: "a single listener is registered as it is"
         main.errorListener.is(context.getBean(ErrorListener))
 
-        and: "only a named supplier of characters supplies the token"
+        and: "only the configured supplier supplies the token"
         main.tokenChars == null
         new String(other.tokenChars) == "secret"
 
@@ -74,6 +81,7 @@ class ConnectionOptionBeansSpec extends AbstractNatsTest {
                 "nats.default.addresses"       : ["nats://localhost:4222"],
                 "nats.url.addresses"           : ["nats://user:pass@localhost:4222"],
                 "nats.supplier.addresses"      : ["nats://localhost:4222"],
+                "nats.supplier.token-supplier" : "nats-token",
                 "nats.nkey.addresses"          : ["nats://localhost:4222"],
                 "nats.nkey.nkey-seed"          : new String(nkey.seed),
                 "nats.nkey.jwt"                : "a.b.c",
@@ -94,12 +102,96 @@ class ConnectionOptionBeansSpec extends AbstractNatsTest {
         !configured.sslContext.is(context.getBean(TestSslContextFactory).sslContext)
         url.authHandler == null
 
-        and: "a named token supplier is used instead of an authentication handler without a name"
+        and: "a configured token supplier is used instead of an authentication handler"
         new String(supplier.tokenChars) == "secret"
         supplier.authHandler == null
 
         cleanup:
         context.close()
+    }
+
+    void "a token supplier set on the builder is preferred to beans and not called before connecting"() {
+        given:
+        ApplicationContext context = ApplicationContext.run([
+                "spec.name"             : "ConnectionOptionBeansSpec.security",
+                "nats.default.addresses": ["nats://localhost:4222"],
+        ], "test")
+        int calls = 0
+        context.getBean(NatsConnectionFactoryConfig).builder.tokenSupplier({ calls++; "once".toCharArray() } as Supplier<char[]>)
+
+        when:
+        Options options = optionsOf(context, "default")
+
+        then:
+        calls == 0
+        options.authHandler == null
+        new String(options.tokenChars) == "once"
+
+        cleanup:
+        context.close()
+    }
+
+    void "connections do not share a server pool"() {
+        given:
+        ApplicationContext context = ApplicationContext.run([
+                "spec.name"             : "ConnectionOptionBeansSpec.pool",
+                "nats.default.addresses": ["nats://localhost:4222"],
+        ] + others, "test")
+
+        when:
+        Throwable failure = null
+        Options options = null
+        try {
+            options = optionsOf(context, "default")
+        } catch (ConfigurationException e) {
+            failure = e
+        }
+
+        then:
+        (failure != null) == shared
+        shared || options.serverPool.is(context.getBean(ServerPool))
+
+        cleanup:
+        context.close()
+
+        where:
+        others                                               | shared
+        [:]                                                  | false
+        ["nats.other.addresses": ["nats://localhost:4223"]] | true
+    }
+
+    void "a composite listener passes on every callback, also when a listener fails"() {
+        given:
+        List<String> called = []
+        def recorder = { boolean fails ->
+            Proxy.newProxyInstance(type.classLoader, [type] as Class[], { proxy, method, args ->
+                if (method.name == "getClass" || method.name == "toString" || method.name == "hashCode") {
+                    return method.name == "hashCode" ? 1 : "listener"
+                }
+                called << method.name
+                if (fails) {
+                    throw new IllegalStateException("expected")
+                }
+                return null
+            } as InvocationHandler)
+        }
+        def composite = compositeType.getDeclaredConstructor(List).newInstance([recorder(true), recorder(false)])
+        List<Method> callbacks = type.methods.findAll { it.returnType == void.class }
+
+        when:
+        callbacks.each { Method callback ->
+            callback.invoke(composite, callback.parameterTypes.collect { it == long.class ? 0L : null } as Object[])
+        }
+
+        then:
+        callbacks.size() > 1
+        called == callbacks.collectMany { [it.name, it.name] }
+
+        where:
+        type               | compositeType
+        ConnectionListener | CompositeConnectionListener
+        ErrorListener      | CompositeErrorListener
+        ReadListener       | CompositeReadListener
     }
 
     private static Options optionsOf(ApplicationContext context, String name) {
@@ -164,12 +256,12 @@ class ConnectionOptionBeansSpec extends AbstractNatsTest {
 
         @Singleton
         @Named("default")
-        Supplier<String> text() {
-            return { "text" } as Supplier<String>
+        Supplier<char[]> secretOfTheSameName() {
+            return new Token(token: "unrelated")
         }
 
         @Singleton
-        @Named("other")
+        @Named("nats-token")
         Supplier<char[]> token() {
             return new Token(token: "secret")
         }
@@ -201,7 +293,12 @@ class ConnectionOptionBeansSpec extends AbstractNatsTest {
     }
 
     @Singleton
-    @Named("supplier")
+    @Requires(property = "spec.name", value = "ConnectionOptionBeansSpec.pool")
+    static class TestServerPool extends NatsServerPool {
+    }
+
+    @Singleton
+    @Named("nats-token")
     @Requires(property = "spec.name", value = "ConnectionOptionBeansSpec.security")
     static class NamedToken extends Token {
         NamedToken() {

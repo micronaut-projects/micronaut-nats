@@ -101,6 +101,8 @@ public class NatsConnectionFactoryConfig {
 
     private String jwt;
 
+    private String tokenSupplier;
+
     private TLS tls;
 
     @Nullable
@@ -122,7 +124,7 @@ public class NatsConnectionFactoryConfig {
         "writerThreadFactory", "connectionListener", "errorListener", "readListener", "statisticsCollector",
         "timeTraceLogger", "dispatcherFactory", "serverPool", "proxy", "reconnectDelayHandler",
         "httpRequestInterceptor", "httpRequestInterceptors", "build"})
-    private Builder builder = new Builder();
+    private Builder builder = new TokenTrackingBuilder();
 
     /**
      * Default constructor.
@@ -344,6 +346,28 @@ public class NatsConnectionFactoryConfig {
      */
     public void setJwt(@Nullable String jwt) {
         this.jwt = jwt;
+    }
+
+    /**
+     * @param tokenSupplier the name of the {@code Supplier<char[]>} bean that supplies the token
+     * @since 5.2.0
+     */
+    public void setTokenSupplier(@Nullable String tokenSupplier) {
+        this.tokenSupplier = tokenSupplier;
+    }
+
+    /**
+     * @return The name of the bean that supplies the token, if configured
+     */
+    @Nullable String tokenSupplierName() {
+        return tokenSupplier;
+    }
+
+    /**
+     * @return Whether a token is configured, or was set on the builder
+     */
+    boolean hasToken() {
+        return ((TokenTrackingBuilder) builder).hasToken();
     }
 
     /**
