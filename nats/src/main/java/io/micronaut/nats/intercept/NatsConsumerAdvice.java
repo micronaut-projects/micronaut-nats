@@ -252,10 +252,11 @@ public class NatsConsumerAdvice implements ExecutableMethodProcessor<Subject>, A
                 }
             }
         };
-        DispatcherDrain drain = new DispatcherDrain(connection, ds, blockingExecutor,
-            "consumer of " + beanType.getName() + "." + method.getMethodName());
-        MessageHandler countingHandler = drain.counting(messageHandler);
         Set<Subscription> subscriptions = new HashSet<>();
+        DispatcherDrain drain = new DispatcherDrain(connection, ds, blockingExecutor,
+            "consumer of " + beanType.getName() + "." + method.getMethodName(),
+            () -> subscriptions.stream().mapToLong(Subscription::getDeliveredCount).sum());
+        MessageHandler countingHandler = drain.counting(messageHandler);
         for (AnnotationValue<Subject> subjectAnnotation : subjectAnnotations) {
             String subject = subjectAnnotation.getRequiredValue(String.class);
             Optional<String> queueOptional = subjectAnnotation.get("queue", String.class);

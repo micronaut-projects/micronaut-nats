@@ -6,6 +6,7 @@ import io.micronaut.context.event.BeanCreatedEvent
 import io.micronaut.context.event.BeanCreatedEventListener
 import io.micronaut.core.serialize.exceptions.SerializationException
 import io.micronaut.nats.AbstractNatsTest
+import io.micronaut.nats.ConsumerRegistry
 import io.micronaut.nats.annotation.NatsListener
 import io.micronaut.nats.annotation.Subject
 import io.micronaut.nats.exception.NatsClientException
@@ -17,6 +18,7 @@ import io.micronaut.runtime.graceful.GracefulShutdownCapable
 import io.micronaut.scheduling.TaskExecutors
 import io.nats.client.Connection
 import io.nats.client.JetStreamStatusException
+import io.nats.client.MessageHandler
 import io.nats.client.Nats
 import io.nats.client.Subscription
 import jakarta.inject.Singleton
@@ -219,13 +221,16 @@ class RpcSpec extends AbstractNatsTest {
         client.close()
     }
 
-    void "a graceful shutdown waits for a request which the executor has not passed to the method yet"() {
+    void "a graceful shutdown waits for a request which the executor has not passed to the method yet, next to another handler"() {
         given:
         ApplicationContext context = startContext(
                 "consumer": "delayed",
                 "nats.default.use-dispatcher-with-executor": true,
                 "micronaut.lifecycle.graceful-shutdown.enabled": true)
         DelayingExecutorListener executors = context.getBean(DelayingExecutorListener)
+        CountDownLatch otherHandler = new CountDownLatch(1)
+        context.getBean(ConsumerRegistry).getConsumerSubscription("delayed-listener").first()
+                .dispatcher.subscribe("rpc.other", { otherHandler.countDown() } as MessageHandler)
         context.getBean(Connection).flush(Duration.ofSeconds(5))
         Connection client = Nats.connect("nats://localhost:${natsContainer.getMappedPort(4222)}")
 
@@ -236,10 +241,19 @@ class RpcSpec extends AbstractNatsTest {
         executors.held.await(10, TimeUnit.SECONDS)
 
         when:
+        client.publish("rpc.other", "other".bytes)
+
+        then:
+        otherHandler.await(10, TimeUnit.SECONDS)
+
+        when:
+        long started = System.nanoTime()
         context.close()
+        Duration shutdown = Duration.ofNanos(System.nanoTime() - started)
 
         then:
         new String(reply.get(5, TimeUnit.SECONDS).data) == "LAST"
+        shutdown < Duration.ofSeconds(10)
 
         cleanup:
         executors.release.countDown()
@@ -339,7 +353,7 @@ class RpcSpec extends AbstractNatsTest {
 
     @Requires(property = "spec.name", value = "RpcSpec")
     @Requires(property = "consumer", value = "delayed")
-    @NatsListener
+    @NatsListener(clientId = "delayed-listener")
     static class DelayedListener {
 
         @Subject("rpc.delayed")

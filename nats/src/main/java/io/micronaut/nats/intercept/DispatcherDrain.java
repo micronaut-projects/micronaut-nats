@@ -37,6 +37,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.locks.ReentrantLock;
+import java.util.function.LongSupplier;
 
 /**
  * Drains the dispatcher of a consumer: it stops receiving messages, the buffered ones are handled for a limited time,
@@ -61,7 +62,7 @@ public final class DispatcherDrain {
     private final String description;
     private final Runnable stopConsuming;
     private final Runnable closeConsumer;
-    private final boolean handlesEveryDelivery;
+    private final @Nullable LongSupplier delivered;
     private final AtomicLong handled = new AtomicLong();
     private final AtomicInteger active = new AtomicInteger();
     private final AtomicBoolean draining = new AtomicBoolean();
@@ -72,27 +73,29 @@ public final class DispatcherDrain {
     private volatile boolean closed;
 
     /**
-     * A drain of a consumer which consists of the dispatcher only. Every message which the dispatcher delivers has to
-     * reach the {@link #counting(MessageHandler) counting} handler, so that the drain also waits for those which are
-     * still on their way to it in the executor.
+     * A drain of a consumer which consists of the dispatcher only. The drain also waits for the messages which are still
+     * on their way to the {@link #counting(MessageHandler) counting} handler in the executor.
      *
      * @param connection       The connection of the dispatcher
      * @param dispatcher       The dispatcher
      * @param blockingExecutor The executor to drain with
      * @param description      The description of the consumer, for the logs
+     * @param delivered        The number of messages delivered so far to the counting handler, without those for other
+     *                         handlers of the dispatcher
      * @since 5.2.0
      */
     public DispatcherDrain(Connection connection,
                            Dispatcher dispatcher,
                            Executor blockingExecutor,
-                           String description) {
+                           String description,
+                           LongSupplier delivered) {
         this.connection = connection;
         this.dispatcher = dispatcher;
         this.blockingExecutor = blockingExecutor;
         this.description = description;
         this.stopConsuming = () -> { };
         this.closeConsumer = this::closeDispatcher;
-        this.handlesEveryDelivery = true;
+        this.delivered = delivered;
     }
 
     /**
@@ -120,7 +123,7 @@ public final class DispatcherDrain {
         this.description = description;
         this.stopConsuming = stopConsuming;
         this.closeConsumer = closeConsumer;
-        this.handlesEveryDelivery = false;
+        this.delivered = null;
     }
 
     /**
@@ -192,7 +195,7 @@ public final class DispatcherDrain {
     }
 
     private long unfinished() {
-        return handlesEveryDelivery ? Math.max(0, dispatcher.getDeliveredCount() - handled.get()) : active.get();
+        return delivered == null ? active.get() : Math.max(0, delivered.getAsLong() - handled.get());
     }
 
     private void drainQueue() {
