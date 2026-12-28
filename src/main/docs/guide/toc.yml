@@ -28,6 +28,7 @@ serdes:
   title: Message Serialization/Deserialization (SerDes)
   custom: Custom SerDes
 health: NATS Health Indicator
+metrics: NATS Metrics
 jetstream:
   title: Jetstream
   streams:

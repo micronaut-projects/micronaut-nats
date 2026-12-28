@@ -71,6 +71,7 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionStage;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.ExecutorService;
+import java.util.stream.Collectors;
 
 /**
  * An {@link ExecutableMethodProcessor} which consumes the JetStream consumers of the methods of
@@ -233,6 +234,16 @@ public class JetStreamConsumerAdvice implements ExecutableMethodProcessor<JetStr
     public ConsumerInfo reset(String connection, String stream, String name, long sequence)
         throws JetStreamApiException, IOException {
         return management(connection, stream, name).resetConsumer(stream, name, sequence);
+    }
+
+    /**
+     * @return The consumers of the listener methods which are not ordered
+     */
+    public Set<ConsumerResolver.Reference> durableConsumers() {
+        return listening().stream()
+            .filter(consumer -> consumer.configuration() != null)
+            .map(consumer -> new ConsumerResolver.Reference(consumer.connection(), consumer.stream(), consumer.name()))
+            .collect(Collectors.toSet());
     }
 
     @Override

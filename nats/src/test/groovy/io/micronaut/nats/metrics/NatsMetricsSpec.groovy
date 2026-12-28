@@ -1,5 +1,6 @@
 package io.micronaut.nats.metrics
 
+import io.micrometer.core.instrument.Gauge
 import io.micrometer.core.instrument.Meter
 import io.micrometer.core.instrument.MeterRegistry
 import io.micrometer.core.instrument.Timer
@@ -18,15 +19,20 @@ import io.micronaut.nats.annotation.NatsListener
 import io.micronaut.nats.annotation.Subject
 import io.micronaut.nats.exception.NatsClientException
 import io.micronaut.nats.jetstream.AbstractJetstreamTest
+import io.micronaut.nats.jetstream.JetStreamConsumerRegistry
 import io.micronaut.nats.jetstream.annotation.JetStreamClient
 import io.micronaut.nats.jetstream.annotation.JetStreamConsumer
 import io.micronaut.nats.jetstream.annotation.JetStreamListener
 import io.micronaut.nats.jetstream.annotation.PushConsumer
 import io.nats.client.Connection
 import io.nats.client.JetStreamManagement
+import io.nats.client.Nats
 import io.nats.client.Subscription
 import io.nats.client.api.AckPolicy
+import io.nats.client.api.ConsumerConfiguration
 import io.nats.client.api.PublishAck
+import io.nats.client.api.StorageType
+import io.nats.client.api.StreamConfiguration
 import jakarta.inject.Singleton
 import reactor.core.Disposable
 import reactor.core.publisher.Mono
@@ -231,6 +237,76 @@ class NatsMetricsSpec extends AbstractJetstreamTest {
         context.close()
     }
 
+    void "the pending messages of the durable consumers are gauged"() {
+        given:
+        Connection setup = Nats.connect("nats://localhost:${natsContainer.getMappedPort(4222)}")
+        setup.jetStreamManagement().addStream(StreamConfiguration.builder()
+                .name("external").subjects("external.>").storageType(StorageType.Memory).build())
+        setup.jetStreamManagement().addOrUpdateConsumer("external",
+                ConsumerConfiguration.builder().durable("listened").build())
+        ApplicationContext context = startContext(
+                "listeners": "external",
+                "micronaut.metrics.binders.nats.consumer-info-interval": "200ms",
+                "nats.default.jetstream.streams.widgets.consumers.waiting.filter-subject": "subject.waiting",
+                "nats.default.jetstream.streams.widgets.consumers.audit.ordered": true)
+        MeterRegistry registry = context.getBean(MeterRegistry)
+        JetStreamManagement jsm = context.getBean(JetStreamManagement)
+
+        when:
+        ["one", "two", "three"].each { setup.jetStream().publish("subject.waiting", it.bytes) }
+
+        then:
+        conditions.eventually {
+            assert consumerGauge(registry, "pending", "widgets", "waiting").value() == 3
+            assert consumerGauge(registry, "ack.pending", "widgets", "waiting").value() == 0
+            assert consumerGauge(registry, "pending", "external", "listened").value() == 0
+        }
+        registry.find("nats.jetstream.consumer.pending").tag("consumer", "audit").gauge() == null
+
+        when:
+        assert context.getBean(JetStreamConsumerRegistry).getConsumerContext("waiting").next() != null
+
+        then:
+        conditions.eventually {
+            assert consumerGauge(registry, "pending", "widgets", "waiting").value() == 2
+            assert consumerGauge(registry, "ack.pending", "widgets", "waiting").value() == 1
+        }
+
+        when:
+        jsm.deleteConsumer("widgets", "waiting")
+
+        then:
+        conditions.eventually {
+            assert Double.isNaN(consumerGauge(registry, "pending", "widgets", "waiting").value())
+            assert Double.isNaN(consumerGauge(registry, "ack.pending", "widgets", "waiting").value())
+        }
+
+        cleanup:
+        context?.close()
+        setup?.close()
+    }
+
+    void "an interval of zero disables the consumer gauges only"() {
+        given:
+        ApplicationContext context = startContext(
+                "micronaut.metrics.binders.nats.consumer-info-interval": "0s",
+                "nats.default.jetstream.streams.widgets.consumers.waiting.filter-subject": "subject.waiting")
+        MeterRegistry registry = context.getBean(MeterRegistry)
+
+        expect:
+        registry.find("nats.jetstream.consumer.pending").gauge() == null
+        registry.find("nats.connection.reconnects").functionCounter() != null
+
+        cleanup:
+        context.close()
+    }
+
+    private static Gauge consumerGauge(MeterRegistry registry, String gauge, String stream, String consumer) {
+        return registry.get("nats.jetstream.consumer." + gauge)
+                .tags("connection", "default", "stream", stream, "consumer", consumer)
+                .gauge()
+    }
+
     private static Timer publishTimer(MeterRegistry registry, String method, String result, String exception) {
         return registry.find("nats.jetstream.producer.duration")
                 .tags("connection", "default", "client", "MetricsClient." + method,
@@ -300,6 +376,16 @@ class NatsMetricsSpec extends AbstractJetstreamTest {
                     return id
                 }
             }
+        }
+    }
+
+    @JetStreamListener
+    @Requires(property = "spec.name", value = "NatsMetricsSpec")
+    @Requires(property = "listeners", value = "external")
+    static class ExternalListener {
+
+        @JetStreamConsumer(value = "listened", stream = "external")
+        void receive(byte[] data) {
         }
     }
 
