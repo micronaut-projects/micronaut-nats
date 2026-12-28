@@ -26,7 +26,9 @@ import jakarta.inject.Named;
 import jakarta.inject.Singleton;
 
 /**
- * Configures a {@link java.util.concurrent.ScheduledExecutorService} for running {@link io.micronaut.nats.annotation.NatsListener} instances.
+ * Configures the default {@link java.util.concurrent.ExecutorService} for running {@link io.micronaut.nats.annotation.NatsListener} instances.
+ * It has no limit on the number of threads, as each listener method and each connection occupy threads for as long as
+ * they run.
  *
  * @author Graeme Rocher
  * @since 1.0
@@ -43,8 +45,6 @@ public class ConsumerExecutorServiceConfig {
     @Bean
     @Named(TaskExecutors.MESSAGE_CONSUMER)
     ExecutorConfiguration configuration() {
-        return UserExecutorConfiguration.AVAILABLE_PROCESSORS > 3 ?
-                UserExecutorConfiguration.of(ExecutorType.FIXED) :
-                UserExecutorConfiguration.of(ExecutorType.FIXED, 6);
+        return UserExecutorConfiguration.of(ExecutorType.CACHED);
     }
 }
