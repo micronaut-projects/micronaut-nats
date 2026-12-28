@@ -139,12 +139,16 @@ final class JetStreamConsumerMetrics implements ApplicationEventListener<Startup
         MonitoredConsumer consumer = new MonitoredConsumer(reference, jetStreamOptions(reference.connection()));
         Tags tags = Tags.of("connection", reference.connection(), "stream", reference.stream(),
             "consumer", reference.name());
-        Gauge.builder("nats.jetstream.consumer.pending", consumer, source -> source.pending)
-            .tags(tags)
-            .register(registry);
-        Gauge.builder("nats.jetstream.consumer.ack.pending", consumer, source -> source.acknowledgementPending)
-            .tags(tags)
-            .register(registry);
+        try {
+            Gauge.builder("nats.jetstream.consumer.pending", consumer, source -> source.pending)
+                .tags(tags)
+                .register(registry);
+            Gauge.builder("nats.jetstream.consumer.ack.pending", consumer, source -> source.acknowledgementPending)
+                .tags(tags)
+                .register(registry);
+        } catch (Exception | LinkageError e) {
+            LOG.warn("Failed to register the gauges of the {}", reference.describe(), e);
+        }
         return consumer;
     }
 
