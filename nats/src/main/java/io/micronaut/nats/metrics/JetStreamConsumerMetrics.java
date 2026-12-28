@@ -29,12 +29,13 @@ import io.micronaut.context.event.StartupEvent;
 import io.micronaut.core.annotation.Internal;
 import io.micronaut.core.util.StringUtils;
 import io.micronaut.inject.qualifiers.Qualifiers;
+import io.micronaut.nats.connect.NatsConnectionFactoryConfig;
 import io.micronaut.nats.jetstream.ConsumerResolver;
 import io.micronaut.nats.jetstream.intercept.JetStreamConsumerAdvice;
 import io.micronaut.scheduling.TaskExecutors;
 import io.micronaut.scheduling.TaskScheduler;
 import io.nats.client.Connection;
-import io.nats.client.JetStreamManagement;
+import io.nats.client.JetStreamOptions;
 import io.nats.client.api.ConsumerInfo;
 import jakarta.annotation.PreDestroy;
 import jakarta.inject.Named;
@@ -48,6 +49,7 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
 import java.util.concurrent.ScheduledFuture;
+import java.util.function.Function;
 
 import static io.micronaut.configuration.metrics.micrometer.MeterRegistryFactory.MICRONAUT_METRICS_BINDERS;
 
@@ -57,6 +59,9 @@ import static io.micronaut.configuration.metrics.micrometer.MeterRegistryFactory
  * ones which are declared or consumed by a listener method when the application starts. They are refreshed in the
  * background every {@code micronaut.metrics.binders.nats.consumer-info-interval}, {@code 30s} by default, and are
  * {@code NaN} while the server can not be asked. An interval of zero disables these gauges only.
+ * <p>
+ * Every refresh asks over the connection of that name which is active then, so that a connection which is created again
+ * takes over. The gauges never open a connection themselves.
  *
  * @author Joachim Grimm
  * @since 5.2.0
@@ -120,7 +125,7 @@ final class JetStreamConsumerMetrics implements ApplicationEventListener<Startup
             .map(reference -> monitor(registry, reference))
             .toList();
         refreshing = scheduler.scheduleWithFixedDelay(Duration.ZERO, interval,
-            () -> consumers.forEach(MonitoredConsumer::refresh));
+            () -> consumers.forEach(consumer -> consumer.refresh(this::activeConnection)));
     }
 
     private Set<ConsumerResolver.Reference> durableConsumers() {
@@ -133,9 +138,7 @@ final class JetStreamConsumerMetrics implements ApplicationEventListener<Startup
     }
 
     private MonitoredConsumer monitor(MeterRegistry registry, ConsumerResolver.Reference reference) {
-        MonitoredConsumer consumer = new MonitoredConsumer(reference,
-            beanContext.getBean(Connection.class, Qualifiers.byName(reference.connection())),
-            beanContext.getBean(JetStreamManagement.class, Qualifiers.byName(reference.connection())));
+        MonitoredConsumer consumer = new MonitoredConsumer(reference, jetStreamOptions(reference.connection()));
         Tags tags = Tags.of("connection", reference.connection(), "stream", reference.stream(),
             "consumer", reference.name());
         Gauge.builder("nats.jetstream.consumer.pending", consumer, source -> source.pending)
@@ -147,26 +150,41 @@ final class JetStreamConsumerMetrics implements ApplicationEventListener<Startup
         return consumer;
     }
 
+    private @Nullable JetStreamOptions jetStreamOptions(String connection) {
+        return beanContext.findBean(NatsConnectionFactoryConfig.class, Qualifiers.byName(connection))
+            .map(NatsConnectionFactoryConfig::getJetstream)
+            .map(NatsConnectionFactoryConfig.JetStreamConfiguration::toJetStreamOptions)
+            .orElse(null);
+    }
+
+    private @Nullable Connection activeConnection(String name) {
+        for (BeanRegistration<Connection> registration : beanContext.getActiveBeanRegistrations(Connection.class)) {
+            if (name.equals(NatsConnectionMetrics.connectionName(registration.getBeanDefinition(),
+                    registration.getIdentifier()))) {
+                return registration.bean();
+            }
+        }
+        return null;
+    }
+
     private static final class MonitoredConsumer {
 
         private final ConsumerResolver.Reference reference;
-        private final Connection connection;
-        private final JetStreamManagement management;
+        private final @Nullable JetStreamOptions options;
         private volatile double pending = Double.NaN;
         private volatile double acknowledgementPending = Double.NaN;
 
-        private MonitoredConsumer(ConsumerResolver.Reference reference,
-                                  Connection connection,
-                                  JetStreamManagement management) {
+        private MonitoredConsumer(ConsumerResolver.Reference reference, @Nullable JetStreamOptions options) {
             this.reference = reference;
-            this.connection = connection;
-            this.management = management;
+            this.options = options;
         }
 
-        private void refresh() {
+        private void refresh(Function<String, @Nullable Connection> connections) {
             try {
-                if (connection.getStatus() == Connection.Status.CONNECTED) {
-                    ConsumerInfo info = management.getConsumerInfo(reference.stream(), reference.name());
+                Connection connection = connections.apply(reference.connection());
+                if (options != null && connection != null && connection.getStatus() == Connection.Status.CONNECTED) {
+                    ConsumerInfo info = connection.jetStreamManagement(options)
+                        .getConsumerInfo(reference.stream(), reference.name());
                     pending = info.getNumPending();
                     acknowledgementPending = info.getNumAckPending();
                     return;

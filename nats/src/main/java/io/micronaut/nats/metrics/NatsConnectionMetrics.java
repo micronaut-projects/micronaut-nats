@@ -30,6 +30,8 @@ import io.micronaut.context.event.StartupEvent;
 import io.micronaut.core.annotation.Internal;
 import io.micronaut.core.naming.NameResolver;
 import io.micronaut.core.util.StringUtils;
+import io.micronaut.inject.BeanDefinition;
+import io.micronaut.inject.BeanIdentifier;
 import io.nats.client.Connection;
 import io.nats.client.Statistics;
 import jakarta.inject.Singleton;
@@ -86,7 +88,7 @@ final class NatsConnectionMetrics
     @Override
     public synchronized Connection onCreated(BeanCreatedEvent<Connection> event) {
         Connection connection = event.getBean();
-        String name = connectionName(event);
+        String name = connectionName(event.getBeanDefinition(), event.getBeanIdentifier());
         if (meterRegistry == null) {
             unbound.put(name, connection);
         } else {
@@ -121,11 +123,11 @@ final class NatsConnectionMetrics
         }
     }
 
-    private static String connectionName(BeanCreatedEvent<Connection> event) {
-        if (event.getBeanDefinition() instanceof NameResolver resolver) {
-            return resolver.resolveName().orElseGet(() -> event.getBeanIdentifier().getName());
+    static String connectionName(BeanDefinition<?> definition, BeanIdentifier identifier) {
+        if (definition instanceof NameResolver resolver) {
+            return resolver.resolveName().orElseGet(identifier::getName);
         }
-        return event.getBeanIdentifier().getName();
+        return identifier.getName();
     }
 
     private static void register(MeterRegistry registry, Connection connection, Tags tags, List<Meter> bound) {

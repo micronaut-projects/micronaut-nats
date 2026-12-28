@@ -313,6 +313,38 @@ class NatsMetricsSpec extends AbstractJetstreamTest {
         setup?.close()
     }
 
+    void "the consumer gauges open no connection and follow the next one"() {
+        given:
+        ApplicationContext context = startContext(
+                "micronaut.metrics.binders.nats.consumer-info-interval": "100ms",
+                "nats.default.jetstream.streams.widgets.consumers.waiting.filter-subject": "subject.waiting")
+        MeterRegistry registry = context.getBean(MeterRegistry)
+        Gauge pending = consumerGauge(registry, "pending", "widgets", "waiting")
+        conditions.eventually {
+            assert pending.value() == 0
+        }
+
+        when:
+        context.destroyBean(context.getBean(Connection))
+
+        then:
+        conditions.eventually {
+            assert Double.isNaN(pending.value())
+        }
+        context.getActiveBeanRegistrations(Connection).empty
+
+        when:
+        context.getBean(Connection).jetStream().publish("subject.waiting", "one".bytes)
+
+        then:
+        conditions.eventually {
+            assert pending.value() == 1
+        }
+
+        cleanup:
+        context.close()
+    }
+
     void "an interval of zero disables the consumer gauges only"() {
         given:
         ApplicationContext context = startContext(

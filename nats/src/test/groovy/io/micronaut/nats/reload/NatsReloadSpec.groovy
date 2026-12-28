@@ -393,7 +393,9 @@ class NatsReloadSpec extends Specification {
 
     void "in development mode a recreated connection replaces the meters of the closed one"() {
         given:
-        devContext(true)
+        devContext(true, [
+            'micronaut.metrics.binders.nats.consumer-info-interval'                        : '200ms',
+            ("nats.default.jetstream.streams." + STREAM + ".consumers.waiting.filter-subject"): 'devreload.js.waiting'])
         MeterRegistry registry = context.getBean(MeterRegistry)
         Connection first = context.getBean(Connection)
 
@@ -402,12 +404,16 @@ class NatsReloadSpec extends Specification {
         Connection second = context.getBean(Connection)
         double sent = sentMessages(registry)
         3.times { second.publish('devreload.metrics', 'one'.bytes) }
+        2.times { second.jetStream().publish('devreload.js.waiting', 'one'.bytes) }
 
         then:
         !second.is(first)
         registry.find('nats.connection.messages').meters().size() == 2
         registry.find('nats.connection.reconnects').meters().size() == 1
         sentMessages(registry) >= sent + 3
+        conditions.eventually {
+            assert registry.get('nats.jetstream.consumer.pending').tags('consumer', 'waiting').gauge().value() == 2
+        }
     }
 
     private static double sentMessages(MeterRegistry registry) {
