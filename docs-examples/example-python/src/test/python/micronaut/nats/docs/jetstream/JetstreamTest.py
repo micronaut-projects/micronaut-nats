@@ -7,16 +7,22 @@ from micronaut.test.extensions.junit5.annotation import MicronautTest
 from org.junit.jupiter.api import Test
 from io.nats.client import JetStreamManagement, PublishOptions
 
+from .ConsumerContextHelper import ConsumerContextHelper
+from .OrderListener import OrderListener
 from .ProductClient import ProductClient
 from .ProductListener import ProductListener
 from .PullConsumerHelper import PullConsumerHelper
 
 
 @Property(name="spec.name", value="JetstreamTest")
+@Property(name="nats.default.jetstream.streams.events.consumers.order-processor.ack-wait", value="30s")
+@Property(name="nats.default.jetstream.streams.myevents.consumers.order-listener.ack-wait", value="30s")
 @MicronautTest(environments=["nats"])
 class JetstreamTest:
     product_client: Annotated[ProductClient, Inject]
     product_listener: Annotated[ProductListener, Inject]
+    order_listener: Annotated[OrderListener, Inject]
+    consumer_context_helper: Annotated[ConsumerContextHelper, Inject]
     pull_consumer_helper: Annotated[PullConsumerHelper, Inject]
     jsm: Annotated[JetStreamManagement, Inject]
 
@@ -38,10 +44,11 @@ class JetstreamTest:
         # end::producer[]
 
         for _ in range(600):
-            if len(self.product_listener.message_lengths) == 2 and self.jsm.getStreamInfo("myevents").getStreamState().getMsgCount() == 2:
+            if len(self.product_listener.message_lengths) == 2 and len(self.order_listener.orders) == 2 and self.jsm.getStreamInfo("myevents").getStreamState().getMsgCount() == 2:
                 break
             sleep(0.1)
         assert len(self.product_listener.message_lengths) == 2
+        assert len(self.order_listener.orders) == 2
         assert self.jsm.getStreamInfo("myevents").getStreamState().getMsgCount() == 2
 
     @Test
@@ -66,3 +73,4 @@ class JetstreamTest:
                 break
             sleep(0.1)
         assert pulled == 2
+        assert len(self.consumer_context_helper.fetch_messages()) == 2

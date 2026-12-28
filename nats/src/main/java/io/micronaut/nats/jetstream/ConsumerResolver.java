@@ -240,5 +240,12 @@ public final class ConsumerResolver {
                                    String name,
                                    BaseConsumerContext context,
                                    @Nullable ConsumerConfiguration configuration) {
+
+        /**
+         * @return A description of the consumer for messages
+         */
+        public String describe() {
+            return DeclaredConsumers.describe(connection, stream, name);
+        }
     }
 }

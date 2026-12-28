@@ -21,6 +21,7 @@ import java.lang.annotation.Retention;
 import java.lang.annotation.Target;
 
 import io.micronaut.context.annotation.AliasFor;
+import io.micronaut.context.annotation.Executable;
 import io.micronaut.messaging.annotation.MessageListener;
 import io.micronaut.nats.annotation.NatsConnection;
 
@@ -36,6 +37,7 @@ import static java.lang.annotation.RetentionPolicy.RUNTIME;
 @Retention(RUNTIME)
 @Target({ ElementType.TYPE })
 @MessageListener
+@Executable(processOnStartup = true)
 public @interface JetStreamListener {
 
     /**

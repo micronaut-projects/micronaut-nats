@@ -20,11 +20,13 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 @MicronautTest
 @Property(name = "spec.name", value = "JetstreamTest")
 @Property(name = "nats.default.jetstream.streams.events.consumers.order-processor.ack-wait", value = "30s")
+@Property(name = "nats.default.jetstream.streams.myevents.consumers.order-listener.ack-wait", value = "30s")
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
 class JetstreamTest implements TestPropertyProvider {
 
     @Test
-    void simplePublisher(ProductClient productClient, ProductListener productListener, JetStreamManagement jsm) {
+    void simplePublisher(ProductClient productClient, ProductListener productListener, OrderListener orderListener,
+                         JetStreamManagement jsm) {
 
         // tag::producer[]
         PublishAck pa = productClient.send("myevents.one", "ghi".getBytes(StandardCharsets.UTF_8),
@@ -44,6 +46,7 @@ class JetstreamTest implements TestPropertyProvider {
 
         await().atMost(60, SECONDS).until(() ->
             productListener.messageLengths.size() == 2 &&
+                orderListener.orders.size() == 2 &&
                 jsm.getStreamInfo("myevents").getStreamState().getMsgCount() == 2
         );
     }

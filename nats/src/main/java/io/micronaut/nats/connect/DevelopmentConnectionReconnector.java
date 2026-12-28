@@ -25,6 +25,7 @@ import io.micronaut.core.annotation.Order;
 import io.micronaut.core.order.Ordered;
 import io.micronaut.nats.intercept.NatsConsumerAdvice;
 import io.micronaut.nats.intercept.NatsIntroductionAdvice;
+import io.micronaut.nats.jetstream.intercept.JetStreamConsumerAdvice;
 import io.micronaut.nats.jetstream.intercept.JetStreamIntroductionAdvice;
 import io.micronaut.nats.jetstream.intercept.JetStreamPushConsumerAdvice;
 import io.nats.client.Connection;
@@ -82,7 +83,8 @@ final class DevelopmentConnectionReconnector {
     private static final List<Class<?>> OVER_THE_CONNECTION = List.of(
         JetStream.class, JetStreamManagement.class, KeyValue.class, KeyValueManagement.class, ObjectStore.class,
         ObjectStoreManagement.class, ConsumerContext.class, OrderedConsumerContext.class, NatsIntroductionAdvice.class,
-        JetStreamIntroductionAdvice.class, NatsConsumerAdvice.class, JetStreamPushConsumerAdvice.class);
+        JetStreamIntroductionAdvice.class, NatsConsumerAdvice.class, JetStreamPushConsumerAdvice.class,
+        JetStreamConsumerAdvice.class);
 
     /**
      * @param beanContext The context
