@@ -1,13 +1,13 @@
 [versions]
-micronaut = "5.3.0"
-micronaut-platform = "5.2.10"
+micronaut = "5.3.3"
+micronaut-platform = "5.2.11"
 micronaut-gradle-plugin = "5.1.0"
 
 awaitility = '4.4.1'
 bouncycastle = '2.73.14'
 nats = '2.27.0'
 
-micronaut-micrometer = "6.1.2"
+micronaut-micrometer = "6.2.0"
 micronaut-reactor = "4.3.0"
 micronaut-rxjava3 = "4.1.0"
 micronaut-serde = "3.2.6"
