@@ -78,7 +78,10 @@ import java.util.concurrent.atomic.AtomicInteger;
  *
  * @author Joachim Grimm
  * @since 4.0.0
+ * @deprecated Use {@link io.micronaut.nats.jetstream.annotation.JetStreamConsumer} instead of {@link PushConsumer}
  */
+@Deprecated(since = "5.2.0", forRemoval = true)
+@SuppressWarnings("removal")
 @Singleton
 @Bean(preDestroy = "close")
 public class JetStreamPushConsumerAdvice

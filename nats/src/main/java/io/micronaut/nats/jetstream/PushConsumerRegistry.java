@@ -28,7 +28,11 @@ import io.nats.client.PushSubscribeOptions;
  *
  * @author Joachim grimm
  * @since 4.0.0
+ * @deprecated Declare the consumer in the configuration, and inject its {@link io.nats.client.ConsumerContext} with
+ *     {@link io.micronaut.nats.jetstream.annotation.JetStreamConsumer} or get it from the
+ *     {@link JetStreamConsumerRegistry}
  */
+@Deprecated(since = "5.2.0", forRemoval = true)
 public interface PushConsumerRegistry {
 
     /**

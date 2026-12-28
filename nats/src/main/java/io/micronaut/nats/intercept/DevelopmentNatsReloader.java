@@ -101,6 +101,7 @@ import java.util.stream.Stream;
 @Internal
 @Context
 @DevelopmentActive
+@SuppressWarnings("removal")
 final class DevelopmentNatsReloader {
 
     private static final Logger LOG = LoggerFactory.getLogger(DevelopmentNatsReloader.class);

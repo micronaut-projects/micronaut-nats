@@ -1,0 +1,98 @@
+ann:nats.jetstream.annotation.PushConsumer[], the `queue` of ann:nats.jetstream.annotation.JetStreamListener[], api:nats.jetstream.PushConsumerRegistry[] and api:nats.jetstream.PullConsumerRegistry[] are deprecated since 5.2.0. They keep working as before, and will be removed in the next major version. They are replaced by consumers which are declared in the <<configuration, configuration>> and referred to with ann:nats.jetstream.annotation.JetStreamConsumer[].
+
+[cols="1,1"]
+|===
+|Deprecated |Replacement
+
+|`@PushConsumer(durable = ...)`
+|`@JetStreamConsumer` and a consumer in the configuration, with a new durable name
+
+|`@PushConsumer(ordered = true)`
+|`@JetStreamConsumer` and `ordered: true` in the configuration
+
+|`queue`, `deliverGroup`
+|The same consumer name on every instance
+
+|`deliverSubject`, `flowControl`, `idleHeartbeat`, `rateLimit`
+|No equivalent, the client controls the flow by pulling
+
+|`PushConsumerRegistry`, `PullConsumerRegistry`
+|An injected `ConsumerContext`, or api:nats.jetstream.JetStreamConsumerRegistry[]
+|===
+
+For example, this listener:
+
+[source,java]
+----
+@JetStreamListener
+public class OrderListener {
+
+    @PushConsumer(value = "orders", subject = "orders.created", durable = "order-push", ackWait = 30000)
+    public void onOrder(Order order) {
+    }
+}
+----
+
+becomes a consumer in the configuration and a method which refers to it:
+
+[configuration]
+----
+nats:
+  default:
+    jetstream:
+      streams:
+        orders:
+          subjects:
+            - orders.>
+          consumers:
+            order-processor:
+              filter-subjects:
+                - orders.created
+              ack-wait: 30s
+              max-deliver: 5
+----
+
+[source,java]
+----
+@JetStreamListener
+public class OrderListener {
+
+    @JetStreamConsumer("order-processor")
+    public void onOrder(Order order) {
+    }
+}
+----
+
+=== A new durable name
+
+The server does not allow turning an existing push consumer into a pull consumer, so the new consumer needs a new durable name. It does not know which messages the old one has processed, and by default starts with the first message of the stream. To continue where the old consumer stopped:
+
+. Stop every instance which uses the old consumer.
+. Read the stream sequence of its acknowledgement floor, for example with `nats consumer info orders order-push`. All messages up to that sequence are acknowledged.
+. Declare the new consumer with the next sequence. For an acknowledgement floor of 1234 that is 1235:
++
+[configuration]
+----
+nats:
+  default:
+    jetstream:
+      streams:
+        orders:
+          consumers:
+            order-processor:
+              deliver-policy: by_start_sequence
+              start-sequence: 1235
+----
+. Start the application, and delete the old consumer. On a stream with the retention `interest`, messages are kept for as long as the old consumer exists.
+
+Messages after the acknowledgement floor which the old consumer had already acknowledged out of order are delivered again. Keep both settings afterwards, as the server rejects a change of the deliver policy and of the start sequence of an existing consumer.
+
+A stream with the retention `workqueue` only accepts consumers with the deliver policy `all`, and no two consumers for the same subject. Stop the instances, delete the old consumer, and start the application with the new consumer without a start sequence. The stream only contains messages which are not acknowledged yet, so none is processed again.
+
+=== Failed messages are redelivered
+
+When messages are acknowledged automatically, a `@PushConsumer` message whose listener fails is acknowledged after the api:nats.jetstream.exception.JetStreamListenerExceptionHandler[] returns, so it is not delivered again. With `@JetStreamConsumer` it stays unacknowledged, and the server redelivers it according to `backoff` or `ack-wait`.
+
+WARNING: Without `max-deliver` the number of deliveries is unlimited, so a message which always fails is delivered again and again. Set `max-deliver`, or `term` the message in the exception handler.
+
+A method of a consumer with the ack policy `all` now needs an api:nats.jetstream.bind.NatsAcknowledgement[] argument.

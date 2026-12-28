@@ -37,7 +37,9 @@ import java.lang.annotation.Target;
  *
  * @author Joachim Grimm
  * @since 4.0.0
+ * @deprecated Declare the consumer in the configuration and refer to it with {@link JetStreamConsumer}
  */
+@Deprecated(since = "5.2.0", forRemoval = true)
 @Documented
 @Retention(RetentionPolicy.RUNTIME)
 @Target({ ElementType.METHOD, ElementType.PARAMETER, ElementType.TYPE })
