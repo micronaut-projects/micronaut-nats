@@ -27,6 +27,8 @@ If the method, the stage or the binding of an argument fails, the api:nats.jetst
 
 With a `NatsAcknowledgement` argument, the method is responsible for acknowledging. No acknowledgement is sent for a consumer with the ack policy `none`.
 
+With `use-dispatcher-with-executor` neither the order nor the waiting for a stage applies: the method handles several messages at a time, also those of an ordered consumer. Each message is still acknowledged once its method or stage completed. A running method is not interrupted when the grace period of a graceful shutdown is exceeded.
+
 === Startup failures
 
 The application fails to start when:
