@@ -26,12 +26,15 @@ import io.micronaut.nats.jetstream.intercept.JetStreamIntroductionAdvice
 import io.micronaut.nats.jetstream.intercept.JetStreamPushConsumerAdvice
 import io.micronaut.nats.serdes.NatsMessageSerDes
 import io.micronaut.nats.serdes.NatsMessageSerDesRegistry
+import io.micronaut.nats.service.annotation.NatsEndpoint
+import io.micronaut.nats.service.annotation.NatsService
 import io.nats.client.Connection
 import io.nats.client.Dispatcher
 import io.nats.client.JetStreamManagement
 import io.nats.client.Message
 import io.nats.client.api.AckPolicy
 import io.nats.client.api.PublishAck
+import io.nats.service.Discovery
 import io.micronaut.context.annotation.Factory
 import io.micronaut.context.event.BeanCreatedEvent
 import io.micronaut.context.event.BeanCreatedEventListener
@@ -44,6 +47,7 @@ import org.testcontainers.containers.wait.strategy.Wait
 import spock.lang.Specification
 import spock.util.concurrent.PollingConditions
 
+import java.time.Duration
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicInteger
 
@@ -416,6 +420,37 @@ class NatsReloadSpec extends Specification {
         }
     }
 
+    void "in development mode a serializer change and a new definition of a service leave one instance of it, which replies"() {
+        given:
+        devContext(true, ['spec.service': true])
+        ReloadService service = context.getBean(ReloadService)
+
+        expect:
+        oneServiceReplies()
+
+        when: 'a serializer is redefined in place, which destroys the registries and what received them'
+        context.publishEvent(classChange([] as Set, [new ClassChange(ReloadSerDes.name, ClassChange.Kind.MODIFIED)], ReloadStrategy.RELOAD))
+
+        then:
+        oneServiceReplies()
+
+        when: 'the launcher swaps the definition of the service for another of the same class'
+        BeanDefinition<?> definition = context.getBeanDefinition(ReloadService)
+        ((DefaultBeanContext) context).notifyDefinitionChange([definition], [definition])
+
+        then:
+        !context.getBean(ReloadService).is(service)
+        oneServiceReplies()
+    }
+
+    private boolean oneServiceReplies() {
+        Connection connection = context.getBean(Connection)
+        assert new Discovery(connection, 500, 5).info('ReloadService').size() == 1
+        Message reply = connection.request('devreload.service', 'one'.bytes, Duration.ofSeconds(5))
+        assert new String(reply.data) == 'echo one'
+        return true
+    }
+
     private static double sentMessages(MeterRegistry registry) {
         return registry.get('nats.connection.messages').tags('connection', 'default', 'direction', 'out')
             .functionCounter().count()
@@ -634,6 +669,16 @@ class NatsReloadSpec extends Specification {
         @Subject(FACTORY_SUBJECT)
         void receive(FactoryValue value) {
             received.add(value.text)
+        }
+    }
+
+    @NatsService(name = 'ReloadService', version = '1.0.0')
+    @Requires(property = 'spec.name', value = 'NatsReloadSpec')
+    @Requires(property = 'spec.service', value = 'true')
+    static class ReloadService {
+        @NatsEndpoint(subject = 'devreload.service')
+        String echo(String value) {
+            'echo ' + value
         }
     }
 

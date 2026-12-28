@@ -28,6 +28,7 @@ import io.micronaut.nats.intercept.NatsIntroductionAdvice;
 import io.micronaut.nats.jetstream.intercept.JetStreamConsumerAdvice;
 import io.micronaut.nats.jetstream.intercept.JetStreamIntroductionAdvice;
 import io.micronaut.nats.jetstream.intercept.JetStreamPushConsumerAdvice;
+import io.micronaut.nats.service.NatsServiceProcessor;
 import io.nats.client.Connection;
 import io.nats.client.ConsumerContext;
 import io.nats.client.JetStream;
@@ -79,13 +80,13 @@ final class DevelopmentConnectionReconnector {
     /**
      * What is made over a connection, in the order it is made again: the JetStream beans, the client advices, which
      * cache by method the publisher they looked up on the connection, so that a client called before this bean
-     * publishes on the new connection, then the consumer advices.
+     * publishes on the new connection, then the consumer advices and the processor of the services.
      */
     private static final List<Class<?>> OVER_THE_CONNECTION = List.of(
         JetStream.class, JetStreamManagement.class, KeyValue.class, KeyValueManagement.class, ObjectStore.class,
         ObjectStoreManagement.class, ConsumerContext.class, OrderedConsumerContext.class, NatsIntroductionAdvice.class,
         JetStreamIntroductionAdvice.class, NatsConsumerAdvice.class, JetStreamPushConsumerAdvice.class,
-        JetStreamConsumerAdvice.class);
+        JetStreamConsumerAdvice.class, NatsServiceProcessor.class);
 
     /**
      * @param beanContext The context

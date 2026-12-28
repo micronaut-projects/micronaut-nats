@@ -69,11 +69,19 @@ public final class NatsObservers {
      * @return The name of the listener method for the observers, {@code SimpleClass.method}
      */
     public static String listenerName(BeanDefinition<?> definition, ExecutableMethod<?, ?> method) {
+        return targetType(definition).getSimpleName() + "." + method.getMethodName();
+    }
+
+    /**
+     * @param definition The definition of a bean
+     * @return The class of the bean, for an AOP proxy the one it proxies
+     */
+    @SuppressWarnings("java:S1452")
+    public static Class<?> targetType(BeanDefinition<?> definition) {
         BeanDefinition<?> target = definition instanceof DelegatingBeanDefinition<?> delegating
             ? delegating.getTarget()
             : definition;
-        Class<?> type = target instanceof ProxyBeanDefinition<?> proxy ? proxy.getTargetType() : target.getBeanType();
-        return type.getSimpleName() + "." + method.getMethodName();
+        return target instanceof ProxyBeanDefinition<?> proxy ? proxy.getTargetType() : target.getBeanType();
     }
 
     /**

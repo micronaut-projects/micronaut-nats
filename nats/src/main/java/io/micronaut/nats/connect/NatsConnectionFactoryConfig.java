@@ -32,6 +32,7 @@ import io.nats.client.api.AckPolicy;
 import io.nats.client.api.DeliverPolicy;
 import io.nats.client.api.PriorityPolicy;
 import io.nats.client.api.ReplayPolicy;
+import io.nats.service.Service;
 
 import javax.net.ssl.KeyManager;
 import javax.net.ssl.KeyManagerFactory;
@@ -111,6 +112,8 @@ public class NatsConnectionFactoryConfig {
 
     @Nullable
     private Duration requestTimeout;
+
+    private String servicePrefix = Service.RESERVED_SERVICE_PREFIX_TOKEN;
 
     /**
      * Further connection options of {@link Options.Builder}. Options which are covered by the explicit properties of
@@ -225,6 +228,24 @@ public class NatsConnectionFactoryConfig {
      */
     public void setRequestTimeout(@Nullable Duration requestTimeout) {
         this.requestTimeout = requestTimeout;
+    }
+
+    /**
+     * @return the subject prefix of the discovery of the NATS services
+     * @since 5.2.0
+     */
+    public String getServicePrefix() {
+        return servicePrefix;
+    }
+
+    /**
+     * @param servicePrefix the subject prefix under which the {@code @NatsService} beans answer the discovery requests,
+     *                      {@code $SRV} by default. Clients have to ask with the same prefix, and the subject of an
+     *                      endpoint can not be under it.
+     * @since 5.2.0
+     */
+    public void setServicePrefix(String servicePrefix) {
+        this.servicePrefix = servicePrefix;
     }
 
     /**
