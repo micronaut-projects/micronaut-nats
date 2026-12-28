@@ -86,7 +86,7 @@ micronaut:
       grace-period: 30s
 ----
 
-The buffered messages are then processed for at most the `grace-period`, `15s` by default. When that is exceeded, the running method is interrupted and the remaining messages stay unacknowledged. Set a `grace-period` of `0` to close the consumers at once. Code which calls the `GracefulShutdownManager` itself and waits longer than the `grace-period` has to increase it.
+The buffered messages are then processed for at most the `grace-period`, `15s` by default. When that is exceeded, the running method is interrupted and the remaining messages stay unacknowledged. Set a `grace-period` of `0s` to close the consumers at once. Code which calls the `GracefulShutdownManager` itself and waits longer than the `grace-period` has to increase it.
 
 The buffered messages of an ordered consumer which are not processed are lost. After a restart they are only read again when the deliver policy of the consumer covers them.
 
