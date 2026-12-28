@@ -64,6 +64,8 @@ Every instance of an application reports the state of the same consumer on the s
 
 == Configuration
 
+include::{includedir}configurationProperties/io.micronaut.nats.metrics.NatsMetricsConfigurationProperties.adoc[]
+
 [configuration]
 ----
 micronaut:

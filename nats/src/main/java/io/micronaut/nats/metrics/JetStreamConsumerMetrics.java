@@ -22,7 +22,6 @@ import io.micronaut.configuration.metrics.annotation.RequiresMetrics;
 import io.micronaut.context.BeanContext;
 import io.micronaut.context.BeanProvider;
 import io.micronaut.context.BeanRegistration;
-import io.micronaut.context.annotation.Property;
 import io.micronaut.context.annotation.Requires;
 import io.micronaut.context.event.ApplicationEventListener;
 import io.micronaut.context.event.StartupEvent;
@@ -85,13 +84,12 @@ final class JetStreamConsumerMetrics implements ApplicationEventListener<Startup
                              ConsumerResolver consumerResolver,
                              BeanProvider<MeterRegistry> meterRegistry,
                              @Named(TaskExecutors.SCHEDULED) TaskScheduler scheduler,
-                             @Property(name = MICRONAUT_METRICS_BINDERS + ".nats.consumer-info-interval",
-                                 defaultValue = "30s") Duration interval) {
+                             NatsMetricsConfigurationProperties configuration) {
         this.beanContext = beanContext;
         this.consumerResolver = consumerResolver;
         this.meterRegistry = meterRegistry;
         this.scheduler = scheduler;
-        this.interval = interval;
+        this.interval = configuration.getConsumerInfoInterval();
     }
 
     @Override
