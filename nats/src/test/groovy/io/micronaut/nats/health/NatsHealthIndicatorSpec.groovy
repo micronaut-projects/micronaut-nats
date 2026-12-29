@@ -5,6 +5,7 @@ import io.micronaut.context.ApplicationContext
 import io.micronaut.context.annotation.Bean
 import io.micronaut.context.annotation.Factory
 import io.micronaut.context.annotation.Primary
+import io.micronaut.context.annotation.Prototype
 import io.micronaut.context.annotation.Requires
 import io.micronaut.context.annotation.Value
 import io.micronaut.health.HealthStatus
@@ -115,7 +116,7 @@ class NatsHealthIndicatorSpec extends AbstractNatsTest {
         true    | HealthStatus.DOWN | "DOWN"           | "UP"
     }
 
-    void "test connection beans are reported next to the configured one and an unscoped one is opened once"() {
+    void "test connection beans are reported next to the configured one and unscoped ones are opened once and closed"() {
         given:
         ApplicationContext context = startContext([
                 "nats.default.addresses": ["nats://us/er:secret@localhost:1"],
@@ -133,15 +134,16 @@ class NatsHealthIndicatorSpec extends AbstractNatsTest {
         result.status == HealthStatus.DOWN
         result.details.connections.default.status == "DISCONNECTED"
         result.details.connections."default-2".status == "CONNECTED"
+        result.details.connections.unhooked.status == "CONNECTED"
         result.details.connections.orders.status == "CONNECTED"
         !result.details.toString().contains("secret")
-        factory.opened.size() == 1
+        factory.opened.size() == 2
 
         when:
         context.close()
 
         then:
-        factory.opened[0].status == Connection.Status.CLOSED
+        factory.opened*.status == [Connection.Status.CLOSED] * 2
     }
 
     void "test a connection that drains during the check does not hide the default connection"() {
@@ -237,6 +239,14 @@ class NatsHealthIndicatorSpec extends AbstractNatsTest {
 
         @Bean(preDestroy = "close")
         Connection connection(@Value('${test.nats.port}') int port) {
+            Connection connection = Nats.connect("nats://localhost:${port}")
+            opened << connection
+            connection
+        }
+
+        @Prototype
+        @Named("unhooked")
+        Connection unhooked(@Value('${test.nats.port}') int port) {
             Connection connection = Nats.connect("nats://localhost:${port}")
             opened << connection
             connection

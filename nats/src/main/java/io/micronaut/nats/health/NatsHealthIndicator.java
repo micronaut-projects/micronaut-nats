@@ -266,7 +266,8 @@ public class NatsHealthIndicator extends AbstractHealthIndicator<Map<String, Obj
     }
 
     /**
-     * A connection without a scope that keeps it: it is created once for this indicator, and destroyed with it.
+     * A connection without a scope that keeps it: it is created once for this indicator, and destroyed with it. It is
+     * also closed, as its bean may have no destruction callback.
      */
     private static final class OwnedConnection implements Supplier<Connection> {
 
@@ -294,8 +295,21 @@ public class NatsHealthIndicator extends AbstractHealthIndicator<Map<String, Obj
         synchronized void destroy() {
             destroyed = true;
             if (registration != null) {
+                Connection connection = registration.bean();
                 beanContext.destroyBean(registration);
                 registration = null;
+                closeIfOpen(connection);
+            }
+        }
+
+        private static void closeIfOpen(Connection connection) {
+            if (connection.getStatus() == Connection.Status.CLOSED) {
+                return;
+            }
+            try {
+                connection.close();
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
             }
         }
     }
