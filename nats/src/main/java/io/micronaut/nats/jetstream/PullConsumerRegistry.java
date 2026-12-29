@@ -32,7 +32,11 @@ import jakarta.inject.Singleton;
  *
  * @author Joachim Grimm
  * @since 4.0.0
+ * @deprecated Declare the consumer in the configuration, and inject its {@link io.nats.client.ConsumerContext} with
+ *     {@link io.micronaut.nats.jetstream.annotation.JetStreamConsumer} or get it from the
+ *     {@link JetStreamConsumerRegistry}
  */
+@Deprecated(since = "5.2.0", forRemoval = true)
 @Singleton
 public class PullConsumerRegistry {
 

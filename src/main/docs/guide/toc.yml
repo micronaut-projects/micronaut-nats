@@ -36,9 +36,10 @@ jetstream:
     js_producer: Producer
     js_consumer:
       title: Consumer
-      pushconsumer: Push based
-      pullconsumer: Pull based
       jetstreamconsumer: Listener methods
+      pullconsumer: Pull based
+      pushconsumer: Push based (deprecated)
+      consumermigration: Migrating from @PushConsumer and the consumer registries
   keyvalue:
     title: Key/Value Store
     kv_configuration: Configuration

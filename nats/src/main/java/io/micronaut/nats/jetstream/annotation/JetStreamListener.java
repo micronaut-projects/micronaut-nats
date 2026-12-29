@@ -52,7 +52,10 @@ public @interface JetStreamListener {
      * {@link PushConsumer} method that does not define its own {@link PushConsumer#queue()}.
      *
      * @return the queue of the consumer
+     * @deprecated Only used by {@link PushConsumer}. Instances which use the same {@link JetStreamConsumer} share its
+     *     messages without a queue
      */
+    @Deprecated(since = "5.2.0", forRemoval = true)
     String queue() default "";
 
     /**

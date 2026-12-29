@@ -65,6 +65,7 @@ import java.util.List;
 @Context
 @DevelopmentActive
 @Order(DevelopmentConnectionReconnector.ORDER)
+@SuppressWarnings("removal")
 final class DevelopmentConnectionReconnector {
 
     /**
