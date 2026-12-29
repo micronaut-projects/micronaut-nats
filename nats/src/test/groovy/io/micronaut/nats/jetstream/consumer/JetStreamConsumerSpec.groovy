@@ -191,6 +191,37 @@ class JetStreamConsumerSpec extends AbstractJetstreamTest {
         context.close()
     }
 
+    void "a graceful shutdown ends the wait for a publisher which runs on an executor after the grace period"() {
+        given:
+        ApplicationContext context = startContext(
+                "consumer": "endless",
+                "nats.default.use-dispatcher-with-executor": true,
+                "micronaut.lifecycle.graceful-shutdown.grace-period": "1s",
+                (CONSUMERS + ".endless.filter-subject"): "subject.endless",
+                (CONSUMERS + ".endless.ack-wait"): "60s")
+        EndlessListener listener = context.getBean(EndlessListener)
+
+        when:
+        context.getBean(JetStream).publish("subject.endless", "one".bytes)
+
+        then:
+        conditions.eventually { assert listener.events == ["subscribed"] }
+
+        when:
+        context.getBean(GracefulShutdownManager).shutdownGracefully().toCompletableFuture().get(10, TimeUnit.SECONDS)
+
+        then:
+        conditions.eventually {
+            assert listener.events == ["subscribed", "cancelled"]
+            assert listener.failures.size() == 1
+        }
+        consumerInfo("endless").numAckPending == 1
+        context.running
+
+        cleanup:
+        context.close()
+    }
+
     void "a graceful shutdown processes and acknowledges the buffered messages"() {
         given:
         ApplicationContext context = startContext(

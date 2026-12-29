@@ -18,6 +18,7 @@ package io.micronaut.nats.intercept;
 import io.micronaut.context.BeanContext;
 import io.micronaut.context.Qualifier;
 import io.micronaut.context.annotation.Bean;
+import io.micronaut.context.annotation.Property;
 import io.micronaut.context.processor.ExecutableMethodProcessor;
 import io.micronaut.core.annotation.AnnotationValue;
 import org.jspecify.annotations.NonNull;
@@ -42,6 +43,9 @@ import io.micronaut.nats.exception.NatsListenerExceptionHandler;
 import io.micronaut.nats.serdes.NatsMessageSerDes;
 import io.micronaut.nats.serdes.NatsMessageSerDesRegistry;
 import io.micronaut.runtime.ApplicationConfiguration;
+import io.micronaut.runtime.graceful.GracefulShutdownCapable;
+import io.micronaut.runtime.graceful.GracefulShutdownConfiguration;
+import io.micronaut.scheduling.TaskExecutors;
 import io.nats.client.Connection;
 import io.nats.client.Consumer;
 import io.nats.client.Dispatcher;
@@ -49,23 +53,31 @@ import io.nats.client.Message;
 import io.nats.client.MessageHandler;
 import io.nats.client.Subscription;
 import jakarta.annotation.PreDestroy;
+import jakarta.inject.Inject;
+import jakarta.inject.Named;
 import jakarta.inject.Singleton;
 
+import java.time.Duration;
 import java.util.Collections;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.OptionalLong;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionStage;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.ForkJoinPool;
 import java.util.concurrent.atomic.AtomicInteger;
 
 /**
  * An {@link ExecutableMethodProcessor} that will process all beans annotated with
  * {@link NatsListener}.
- * It creates and subscribes the relevant methods as consumers to Nats subjects.
+ * It creates and subscribes the relevant methods as consumers to Nats subjects. A graceful shutdown processes the
+ * buffered messages, closing closes the consumers at once.
  *
  * @author Joachim Grimm
  * @since 1.0.0
@@ -73,7 +85,9 @@ import java.util.concurrent.atomic.AtomicInteger;
 @Singleton
 @Bean(preDestroy = "close")
 public class NatsConsumerAdvice implements ExecutableMethodProcessor<Subject>, AutoCloseable,
-    ConsumerRegistry {
+    ConsumerRegistry, GracefulShutdownCapable {
+
+    private static final Duration DEFAULT_GRACE_PERIOD = Duration.ofSeconds(15);
 
     private final BeanContext beanContext;
 
@@ -85,9 +99,36 @@ public class NatsConsumerAdvice implements ExecutableMethodProcessor<Subject>, A
 
     private final ApplicationConfiguration applicationConfiguration;
 
+    private final ExecutorService blockingExecutor;
+
+    private final Duration gracePeriod;
+
     private final Map<String, List<StaticConsumerState>> consumers = new ConcurrentHashMap<>();
 
+    private final List<DispatcherDrain> drains = new CopyOnWriteArrayList<>();
+
     private final AtomicInteger clientIdGenerator = new AtomicInteger(10);
+
+    /**
+     * Constructor without the settings of a graceful shutdown, which then drains with the common pool and the default
+     * grace period of {@code 15s}.
+     *
+     * @param beanContext              The bean context
+     * @param binderRegistry           The registry to bind arguments to the method
+     * @param serDesRegistry           The serialization/deserialization registry
+     * @param exceptionHandler         The exception handler to use if the consumer isn't a handler
+     * @param applicationConfiguration The application configuration
+     * @deprecated Use
+     * {@link #NatsConsumerAdvice(BeanContext, NatsBinderRegistry, NatsMessageSerDesRegistry,
+     * NatsListenerExceptionHandler, ApplicationConfiguration, ExecutorService, Duration)}
+     */
+    @Deprecated(since = "5.2.0")
+    public NatsConsumerAdvice(BeanContext beanContext, NatsBinderRegistry binderRegistry,
+        NatsMessageSerDesRegistry serDesRegistry, NatsListenerExceptionHandler exceptionHandler,
+        ApplicationConfiguration applicationConfiguration) {
+        this(beanContext, binderRegistry, serDesRegistry, exceptionHandler, applicationConfiguration,
+            ForkJoinPool.commonPool(), DEFAULT_GRACE_PERIOD);
+    }
 
     /**
      * Default constructor.
@@ -97,15 +138,24 @@ public class NatsConsumerAdvice implements ExecutableMethodProcessor<Subject>, A
      * @param serDesRegistry           The serialization/deserialization registry
      * @param exceptionHandler         The exception handler to use if the consumer isn't a handler
      * @param applicationConfiguration The application configuration
+     * @param blockingExecutor         The executor to shut the consumers down with
+     * @param gracePeriod              How long a graceful shutdown processes the buffered messages
+     * @since 5.2.0
      */
+    @Inject
     public NatsConsumerAdvice(BeanContext beanContext, NatsBinderRegistry binderRegistry,
         NatsMessageSerDesRegistry serDesRegistry, NatsListenerExceptionHandler exceptionHandler,
-        ApplicationConfiguration applicationConfiguration) {
+        ApplicationConfiguration applicationConfiguration,
+        @Named(TaskExecutors.BLOCKING) ExecutorService blockingExecutor,
+        @Property(name = GracefulShutdownConfiguration.PREFIX + ".grace-period",
+            defaultValue = "15s") Duration gracePeriod) {
         this.beanContext = beanContext;
         this.binderRegistry = binderRegistry;
         this.serDesRegistry = serDesRegistry;
         this.exceptionHandler = exceptionHandler;
         this.applicationConfiguration = applicationConfiguration;
+        this.blockingExecutor = blockingExecutor;
+        this.gracePeriod = gracePeriod;
     }
 
     @Override
@@ -204,28 +254,43 @@ public class NatsConsumerAdvice implements ExecutableMethodProcessor<Subject>, A
             }
         };
         Set<Subscription> subscriptions = new HashSet<>();
+        DispatcherDrain drain = new DispatcherDrain(connection, ds, blockingExecutor,
+            "consumer of " + beanType.getName() + "." + method.getMethodName(),
+            () -> subscriptions.stream().mapToLong(Subscription::getDeliveredCount).sum(), results);
+        MessageHandler countingHandler = drain.counting(messageHandler);
         for (AnnotationValue<Subject> subjectAnnotation : subjectAnnotations) {
             String subject = subjectAnnotation.getRequiredValue(String.class);
             Optional<String> queueOptional = subjectAnnotation.get("queue", String.class);
             if (queueOptional.isPresent() && !queueOptional.get().isEmpty()) {
-                subscriptions.add(ds.subscribe(subject, queueOptional.get(), messageHandler));
+                subscriptions.add(ds.subscribe(subject, queueOptional.get(), countingHandler));
             } else {
-                subscriptions.add(ds.subscribe(subject, messageHandler));
+                subscriptions.add(ds.subscribe(subject, countingHandler));
             }
         }
 
         consumers.computeIfAbsent(clientId, k -> new CopyOnWriteArrayList<>())
                  .add(new StaticConsumerState(clientId, subscriptions, ds, connection, results));
+        drains.add(drain);
+    }
+
+    @Override
+    public CompletionStage<?> shutdownGracefully() {
+        return CompletableFuture.allOf(drains.stream()
+            .map(drain -> drain.drain(gracePeriod))
+            .toArray(CompletableFuture[]::new));
+    }
+
+    @Override
+    public OptionalLong reportActiveTasks() {
+        return OptionalLong.of(drains.stream().mapToLong(DispatcherDrain::activeTasks).sum());
     }
 
     @PreDestroy
     @Override
     public void close() {
-        for (List<StaticConsumerState> consumerStates : consumers.values()) {
-            for (StaticConsumerState consumerState : consumerStates) {
-                consumerState.close();
-            }
-        }
+        drains.forEach(DispatcherDrain::closeDispatcher);
+        drains.clear();
+        consumers.values().forEach(states -> states.forEach(StaticConsumerState::close));
         consumers.clear();
     }
 

@@ -23,13 +23,13 @@ snippet::io.micronaut.nats.docs.jetstream.OrderListener[tags="imports,clazz", in
 
 Without an api:nats.jetstream.bind.NatsAcknowledgement[] argument, the message is acknowledged when the method returns. A method can also return a `CompletionStage` or a reactive type, such as a `Mono`, or be a Kotlin `suspend` function. It is waited for, the message is acknowledged once the stage or the publisher completed or the function returned its result, and only then is the next message passed to the method. A reactive type is subscribed to, and a publisher that never completes keeps the method from the next message. Other return values are ignored.
 
-Closing the consumers ends the wait. The message then stays unacknowledged, and the exception handler is called.
+Closing the consumers ends the wait, and so does the end of the grace period of a graceful shutdown. The message then stays unacknowledged, and the exception handler is called.
 
 If the method, its stage or publisher, or the binding of an argument fails, the api:nats.jetstream.exception.JetStreamListenerExceptionHandler[] is called, the listener bean itself if it implements that interface, and the message stays unacknowledged. The server redelivers it according to `backoff` or `ack-wait`. The handler can still `term` or `nak` the message, note that a plain `nak` ignores `backoff` and redelivers immediately.
 
 With a `NatsAcknowledgement` argument, the method is responsible for acknowledging. No acknowledgement is sent for a consumer with the ack policy `none`.
 
-With `use-dispatcher-with-executor` the order is not kept and the next message does not wait: the method handles several messages at a time, also those of an ordered consumer. Where messages are acknowledged automatically, each one is acknowledged after its own method completed successfully. A running method is not interrupted when the grace period of a graceful shutdown is exceeded. Closing the consumers ends the waits for stages, publishers and suspended functions.
+With `use-dispatcher-with-executor` the order is not kept and the next message does not wait: the method handles several messages at a time, also those of an ordered consumer. Where messages are acknowledged automatically, each one is acknowledged after its own method completed successfully. A running method is not interrupted when the grace period of a graceful shutdown is exceeded, only the wait for its stage, publisher or suspended function ends.
 
 === Startup failures
 
@@ -86,7 +86,7 @@ micronaut:
       grace-period: 30s
 ----
 
-The buffered messages are then processed for at most the `grace-period`, `15s` by default. When that is exceeded, the running method is interrupted and the remaining messages stay unacknowledged. Set a `grace-period` of `0` to close the consumers at once. Code which calls the `GracefulShutdownManager` itself and waits longer than the `grace-period` has to increase it.
+The buffered messages are then processed for at most the `grace-period`, `15s` by default. When that is exceeded, the running method is interrupted and the remaining messages stay unacknowledged. Set a `grace-period` of `0s` to close the consumers at once. Code which calls the `GracefulShutdownManager` itself and waits longer than the `grace-period` has to increase it.
 
 The buffered messages of an ordered consumer which are not processed are lost. After a restart they are only read again when the deliver policy of the consumer covers them.
 

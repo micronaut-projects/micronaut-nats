@@ -8,6 +8,8 @@ NOTE: Without any configuration the defaults in the link:{apinats}/io/nats/clien
 
 TIP: It is also possible to disable the integration entirely with `nats.enabled: false`
 
+Before a connection is closed, the messages which are still waiting to be sent are flushed for a short, limited time.
+
 
 == Connections
 

@@ -17,3 +17,18 @@ A Kotlin `suspend` function is waited for in the same way. It resumes on `Dispat
 To go on with the next message without waiting, return `void`.
 
 NOTE: With `use-dispatcher-with-executor` the messages are handled on the threads of an executor, several at a time. A thread waits for the result of its own message only.
+
+== Graceful shutdown
+
+By default the consumers are closed at once when the application shuts down. The messages which are buffered and not yet processed are lost, as core NATS does not deliver them again. To process them first, enable the graceful shutdown of Micronaut:
+
+[configuration]
+----
+micronaut:
+  lifecycle:
+    graceful-shutdown:
+      enabled: true
+      grace-period: 30s
+----
+
+The methods then receive no new messages, the buffered messages are processed for at most the `grace-period`, `15s` by default, and the replies are sent. The connection stays open during this time. When the `grace-period` is exceeded, the running method is interrupted and the remaining messages are lost. With `use-dispatcher-with-executor` a running method is not interrupted, but the wait for its `CompletionStage` or publisher ends, which cancels the subscription. Set a `grace-period` of `0s` to close the consumers at once. Code which calls the `GracefulShutdownManager` itself and waits longer than the `grace-period` has to increase it.
