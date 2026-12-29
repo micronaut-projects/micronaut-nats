@@ -25,6 +25,12 @@ import spock.util.concurrent.PollingConditions
 
 class MultiSubjectConsumerSpec extends AbstractNatsTest {
 
+    void setup() {
+        MyConsumer.a.clear()
+        MyConsumer.b.clear()
+        MyConsumer.threads.clear()
+    }
+
     void "all subject methods of a listener are registered and closed"() {
         ApplicationContext applicationContext = startContext()
         PollingConditions conditions = new PollingConditions(timeout: 3)
@@ -58,6 +64,29 @@ class MultiSubjectConsumerSpec extends AbstractNatsTest {
         applicationContext.close()
     }
 
+    void "listener methods run on virtual threads with a virtual consumer executor"() {
+        given:
+        ApplicationContext applicationContext = startContext([
+                "micronaut.executors.consumer.virtual": true,
+                "micronaut.executors.consumer.type"   : "thread_per_task",
+        ])
+        PollingConditions conditions = new PollingConditions(timeout: 3)
+        MyProducer producer = applicationContext.getBean(MyProducer)
+
+        when:
+        producer.a("1")
+        producer.b("1")
+
+        then:
+        conditions.eventually {
+            MyConsumer.threads.size() == 2
+        }
+        MyConsumer.threads.every { it.virtual }
+
+        cleanup:
+        applicationContext.close()
+    }
+
     @Requires(property = "spec.name", value = "MultiSubjectConsumerSpec")
     @NatsClient
     static interface MyProducer {
@@ -75,15 +104,18 @@ class MultiSubjectConsumerSpec extends AbstractNatsTest {
 
         static List<String> a = [].asSynchronized()
         static List<String> b = [].asSynchronized()
+        static List<Thread> threads = [].asSynchronized()
 
         @Subject("multi.a")
         void onA(String data) {
             a.add(data)
+            threads.add(Thread.currentThread())
         }
 
         @Subject("multi.b")
         void onB(String data) {
             b.add(data)
+            threads.add(Thread.currentThread())
         }
     }
 }
