@@ -57,6 +57,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -108,6 +109,7 @@ public class NatsConsumerAdvice implements ExecutableMethodProcessor<Subject>, A
     }
 
     @Override
+    @SuppressWarnings("java:S3776")
     public <B> void process(BeanDefinition<B> beanDefinition, ExecutableMethod<B, ?> method) {
         AnnotationValue<NatsListener> listenerAnnotation = method.getAnnotation(NatsListener.class);
         List<AnnotationValue<Subject>> subjectAnnotations =
@@ -128,7 +130,7 @@ public class NatsConsumerAdvice implements ExecutableMethodProcessor<Subject>, A
 
         Class<Object> beanType = (Class<Object>) beanDefinition.getBeanType();
 
-        Argument<?> resultType = ListenerResults.resultType(method.getReturnType());
+        Argument<?> resultType = ListenerResults.resultType(method);
         boolean isVoid = resultType != null && (resultType.getType() == Void.class || resultType.getType() == void.class);
 
         Object bean = beanContext.findBean(beanType, qualifier).orElseThrow(
@@ -139,6 +141,7 @@ public class NatsConsumerAdvice implements ExecutableMethodProcessor<Subject>, A
             beanContext.getBean(Connection.class, Qualifiers.byName(connectionName));
 
         DefaultExecutableBinder<Message> binder = new DefaultExecutableBinder<>();
+        ListenerResults results = new ListenerResults(beanContext.getConversionService());
 
         Dispatcher ds = connection.createDispatcher();
 
@@ -156,8 +159,11 @@ public class NatsConsumerAdvice implements ExecutableMethodProcessor<Subject>, A
 
         MessageHandler messageHandler = msg -> {
             BoundExecutable boundExecutable = null;
+            CompletableFuture<Object> suspended = method.isSuspend() ? new CompletableFuture<>() : null;
             try {
-                boundExecutable = binder.bind(method, binderRegistry, msg);
+                DefaultExecutableBinder<Message> messageBinder = suspended == null
+                    ? binder : ListenerResults.continuationBinder(method, suspended);
+                boundExecutable = messageBinder.bind(method, binderRegistry, msg);
             } catch (Exception e) {
                 handleException(
                     new NatsListenerException(
@@ -168,7 +174,7 @@ public class NatsConsumerAdvice implements ExecutableMethodProcessor<Subject>, A
 
             if (boundExecutable != null) {
                 try {
-                    Object returnedValue = ListenerResults.await(boundExecutable.invoke(bean));
+                    Object returnedValue = results.await(boundExecutable.invoke(bean), suspended);
                     if (!isVoid && StringUtils.isNotEmpty(msg.getReplyTo())) {
                         byte[] converted = null;
                         if (returnedValue != null) {
@@ -209,7 +215,7 @@ public class NatsConsumerAdvice implements ExecutableMethodProcessor<Subject>, A
         }
 
         consumers.computeIfAbsent(clientId, k -> new CopyOnWriteArrayList<>())
-                 .add(new StaticConsumerState(clientId, subscriptions, ds, connection));
+                 .add(new StaticConsumerState(clientId, subscriptions, ds, connection, results));
     }
 
     @PreDestroy

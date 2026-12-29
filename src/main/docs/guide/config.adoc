@@ -81,6 +81,10 @@ nats:
 <2> The password of the key store, also used for the private key
 <3> The key store type, defaults to the JVM default key store type
 
+== Request timeout
+
+The `request-timeout` of a connection is how long its `@NatsClient` methods wait for a reply, unless they set their own, see <<rpc, Request-Reply>>.
+
 == Further connection options
 
 Besides the options above, all options of the link:{apinats}/io/nats/client/Options.Builder.html[Options.Builder] which can be converted from a configuration value can be set directly underneath the connection. Options without an argument, such as `noRandomize()`, are enabled by setting them to `true`.

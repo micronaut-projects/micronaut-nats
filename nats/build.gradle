@@ -19,8 +19,12 @@ dependencies {
 
     compileOnly mn.micronaut.management
     compileOnly mnMicrometer.micronaut.micrometer.core
+    compileOnly mn.kotlin.stdlib
+    compileOnly mn.kotlinx.coroutines.core
 
     testImplementation mn.micronaut.management
+    testImplementation mn.kotlin.stdlib
+    testImplementation mn.kotlinx.coroutines.core
     testImplementation libs.micronaut.rxjava3
     testImplementation mnTest.micronaut.test.spock
 }

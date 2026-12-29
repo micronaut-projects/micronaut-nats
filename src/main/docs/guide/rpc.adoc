@@ -24,6 +24,78 @@ snippet::io.micronaut.nats.docs.rpc.ProductListener[tags="imports,clazz", projec
 
 NOTE: If the reply publish fails for any reason, the original message will be rejected.
 
-A method that returns a `CompletionStage` replies with what the stage completes with. No reply is sent for a `CompletionStage<Void>`.
+A method that returns a `CompletionStage` replies with what the stage completes with, and one that returns a reactive type, such as a `Mono` or an RxJava `Single`, with the first item that it emits. No reply is sent for a `CompletionStage<Void>`, a `Mono<Void>` or a `Completable`, see <<consumerMethods, Asynchronous Methods>>.
 
-IMPORTANT: RPC consumer methods must never return a reactive type. Because the resulting publish needs to occur on the same thread and only a single item can be emitted, there is no value in doing so.
+NOTE: A request has one reply. A `Flux` that emits several items runs until it completes, and its first item is the reply that is sent then.
+
+A Kotlin `suspend` function replies with what it returns. A function that returns `Unit` sends no reply.
+
+[source,kotlin]
+----
+@NatsListener
+class ProductListener {
+
+    @Subject("product")
+    suspend fun receive(data: String): String {
+        delay(100)
+        return data.uppercase()
+    }
+}
+----
+
+== Timeouts
+
+A client method that waits for a reply fails if none arrives in time. How long it waits can be set with `@RequestTimeout` on the method or on the type:
+
+[source,java]
+----
+@NatsClient
+@RequestTimeout("2s") // <1>
+public interface ProductClient {
+
+    @Subject("product")
+    String send(String data);
+
+    @Subject("report")
+    @RequestTimeout("${app.report-timeout:30s}") // <2>
+    String report(String data);
+}
+----
+
+<1> The timeout of the methods of this client
+<2> A method can set its own, also from a property
+
+Or for all the clients of a connection, with `request-timeout`:
+
+[configuration]
+----
+nats:
+  default:
+    request-timeout: 2s
+----
+
+A timeout has to be a positive duration. Without one, jnats cancels a request that is still waiting at its `request-cleanup-interval`, 5 seconds by default.
+
+For a method that returns a reactive type, the timeout error is signalled on a Reactor thread that must not be blocked: move to another scheduler, for example with `publishOn`, before doing blocking work in reaction to it.
+
+== Failures
+
+A request that gets no reply fails with a `NatsRequestException`, which is a `NatsClientException`:
+
+|===
+|Exception |When
+
+|`NatsRequestTimeoutException`
+|No reply arrived in time
+
+|`NatsNoRespondersException`
+|Nobody subscribes to the subject of the request
+
+|`NatsConnectionClosingException`
+|The connection was closed, or is being closed or drained, before a reply arrived
+
+|`NatsRequestException`
+|Any other failure to send the request or to receive the reply
+|===
+
+The exception of jnats or of Reactor is its cause, and `getMessages()` returns the request. A blocking method throws it, a reactive one signals it as its error. A reply that arrives but cannot be deserialized is not a `NatsRequestException`.

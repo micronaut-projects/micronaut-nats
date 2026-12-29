@@ -5,3 +5,11 @@ https://github.com/{githubSlug}/releases[https://github.com/{githubSlug}/release
 == 5.2.0
 
 Listener methods that return a `CompletionStage` are waited for: the next message is delivered, a JetStream message is acknowledged and a reply is sent once the stage is complete. Before, the stage was ignored. A method that shouldn't be waited for has to return `void`.
+
+The same applies to listener methods that return a reactive type, such as a `Mono` or a `Flux`: they are subscribed to and waited for, and the reply is their first item. Before, such a publisher was not subscribed to.
+
+Listener methods can be Kotlin `suspend` functions.
+
+A request of a `@NatsClient` that gets no reply fails with a `NatsRequestException`: `NatsRequestTimeoutException`, `NatsNoRespondersException`, `NatsConnectionClosingException` or the class itself. Before, the exception of jnats reached the caller, such as a `CancellationException`, also when jnats gave up on a request at its `request-cleanup-interval`. It is now the cause.
+
+How long a client waits for a reply can be set with `@RequestTimeout` and with `nats.<connection>.request-timeout`.

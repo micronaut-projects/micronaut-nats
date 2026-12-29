@@ -101,6 +101,9 @@ public class NatsConnectionFactoryConfig {
     @Nullable
     private JetStreamConfiguration jetstream;
 
+    @Nullable
+    private Duration requestTimeout;
+
     /**
      * Further connection options of {@link Options.Builder}. Options which are covered by the explicit properties of
      * this class, or which require a runtime object (executors, listeners, handlers, factories), are excluded.
@@ -196,6 +199,24 @@ public class NatsConnectionFactoryConfig {
      */
     public Duration getPingInterval() {
         return pingInterval;
+    }
+
+    /**
+     * @return how long {@code @NatsClient} methods wait for a reply, or {@code null} to leave it to jnats
+     * @since 5.2.0
+     */
+    public @Nullable Duration getRequestTimeout() {
+        return requestTimeout;
+    }
+
+    /**
+     * @param requestTimeout how long {@code @NatsClient} methods wait for a reply, unless they or their type have a
+     *                       {@code @RequestTimeout}. It has to be positive. Without it, jnats cancels a request that is
+     *                       still waiting at its request cleanup interval.
+     * @since 5.2.0
+     */
+    public void setRequestTimeout(@Nullable Duration requestTimeout) {
+        this.requestTimeout = requestTimeout;
     }
 
     /**

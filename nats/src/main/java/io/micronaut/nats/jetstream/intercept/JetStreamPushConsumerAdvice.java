@@ -65,6 +65,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -114,6 +115,7 @@ public class JetStreamPushConsumerAdvice
     }
 
     @Override
+    @SuppressWarnings("java:S3776")
     public <B> void process(BeanDefinition<B> beanDefinition, ExecutableMethod<B, ?> method) {
         final Optional<AnnotationValue<JetStreamListener>> listenerAnnotation =
                 method.findAnnotation(JetStreamListener.class);
@@ -186,14 +188,18 @@ public class JetStreamPushConsumerAdvice
             beanContext.getBean(Connection.class, Qualifiers.byName(connectionName));
 
         DefaultExecutableBinder<Message> binder = new DefaultExecutableBinder<>();
+        ListenerResults results = new ListenerResults(beanContext.getConversionService());
 
         Dispatcher ds = connection.createDispatcher();
 
         MessageHandler messageHandler = msg -> {
+            CompletableFuture<Object> suspended = method.isSuspend() ? new CompletableFuture<>() : null;
             try {
-                BoundExecutable boundExecutable = binder.bind(method, binderRegistry, msg);
+                DefaultExecutableBinder<Message> messageBinder = suspended == null
+                    ? binder : ListenerResults.continuationBinder(method, suspended);
+                BoundExecutable boundExecutable = messageBinder.bind(method, binderRegistry, msg);
                 if (boundExecutable != null) {
-                    ListenerResults.await(boundExecutable.invoke(bean));
+                    results.await(boundExecutable.invoke(bean), suspended);
                 }
             } catch (ListenerResults.StoppedException e) {
                 handleException(new JetStreamListenerException(e.getMessage(), e, bean, msg));
@@ -230,7 +236,7 @@ public class JetStreamPushConsumerAdvice
         }
 
         consumers.computeIfAbsent(clientId, k -> new CopyOnWriteArrayList<>())
-                 .add(new StaticConsumerState(clientId, subscriptions, ds, connection));
+                 .add(new StaticConsumerState(clientId, subscriptions, ds, connection, results));
     }
 
     private boolean determineAckMode(ExecutableMethod<?, ?> method, Optional<AckPolicy> ackPolicy) {

@@ -15,8 +15,14 @@
  */
 package io.micronaut.nats.reactive;
 
+import io.micronaut.nats.exception.NatsRequestTimeoutException;
 import io.nats.client.Message;
 import org.reactivestreams.Publisher;
+import reactor.core.publisher.Mono;
+
+import java.time.Duration;
+import java.util.Collections;
+import java.util.concurrent.TimeoutException;
 
 /**
  * A generic contract publishing message reactively.
@@ -44,4 +50,21 @@ public interface ReactivePublisher {
      */
 
     Publisher<Message> publishAndReply(Message message);
+
+    /**
+     * Like {@link #publishAndReply(Message)}, but fails with a {@link NatsRequestTimeoutException} if no reply is
+     * received within the timeout.
+     *
+     * @param message The message to publish
+     * @param timeout How long to wait for the reply
+     * @return The publisher of the received reply
+     * @since 5.2.0
+     */
+    default Publisher<Message> publishAndReply(Message message, Duration timeout) {
+        return Mono.from(publishAndReply(message))
+            .timeout(timeout)
+            .onErrorMap(TimeoutException.class, failure -> new NatsRequestTimeoutException(
+                String.format("No reply to the request with subject [%s] in time", message.getSubject()),
+                failure, Collections.singletonList(message)));
+    }
 }
