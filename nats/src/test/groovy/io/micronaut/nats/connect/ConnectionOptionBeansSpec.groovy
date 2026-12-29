@@ -160,6 +160,62 @@ class ConnectionOptionBeansSpec extends AbstractNatsTest {
         ]
     }
 
+    void "a configured token supplier supplies the servers whose URL holds no token"() {
+        given:
+        ApplicationContext context = ApplicationContext.run([
+                "spec.name"                  : "ConnectionOptionBeansSpec.security",
+                "nats.default.addresses"     : ["nats://primary-token@primary:4222", "nats://secondary:4222"],
+                "nats.default.token-supplier": "nats-token",
+        ], "test")
+
+        when:
+        Options options = optionsOf(context, "default")
+        List<String> connects = options.natsServerUris.collect {
+            options.buildProtocolConnectOptionsString(it, true, null).toString()
+        }
+
+        then:
+        connects[0].contains('"auth_token":"primary-token"')
+        connects[1].contains('"auth_token":"secret"')
+
+        cleanup:
+        context.close()
+    }
+
+    void "a token that a replacing configuration sets is preferred to a configured token supplier"() {
+        given:
+        ApplicationContext context = ApplicationContext.run(["spec.name": "ConnectionOptionBeansSpec.security"], "test")
+        int calls = 0
+        Supplier<char[]> programmatic = { calls++; "programmatic".toCharArray() } as Supplier<char[]>
+        NatsConnectionFactoryConfig config = replacingConfig { Options.Builder builder -> builder.tokenSupplier(programmatic) }
+
+        when:
+        Options options = optionsOf(context, config)
+
+        then:
+        calls == 0
+        new String(options.tokenChars) == "programmatic"
+
+        cleanup:
+        context.close()
+    }
+
+    void "a configured token supplier is rejected for an options builder of a replacing configuration"() {
+        given:
+        ApplicationContext context = ApplicationContext.run(["spec.name": "ConnectionOptionBeansSpec.security"], "test")
+        NatsConnectionFactoryConfig config = replacingConfig { new Options.Builder().token("own".toCharArray()) }
+
+        when:
+        optionsOf(context, config)
+
+        then:
+        ConfigurationException e = thrown()
+        e.message.contains("token-supplier")
+
+        cleanup:
+        context.close()
+    }
+
     void "of several token suppliers with the configured name the primary one is used"() {
         given:
         ApplicationContext context = ApplicationContext.run([
@@ -255,10 +311,25 @@ class ConnectionOptionBeansSpec extends AbstractNatsTest {
     }
 
     private static Options optionsOf(ApplicationContext context, String name) {
-        NatsConnectionFactoryConfig config = context.getBean(NatsConnectionFactoryConfig, Qualifiers.byName(name))
+        return optionsOf(context, context.getBean(NatsConnectionFactoryConfig, Qualifiers.byName(name)))
+    }
+
+    private static Options optionsOf(ApplicationContext context, NatsConnectionFactoryConfig config) {
         Options.Builder builder = config.toOptionsBuilder()
         new ConnectionOptionBeans(context, config).applyTo(builder)
         return builder.build()
+    }
+
+    private static NatsConnectionFactoryConfig replacingConfig(Closure<Options.Builder> customizer) {
+        NatsConnectionFactoryConfig config = new NatsConnectionFactoryConfig("default") {
+            @Override
+            Options.Builder toOptionsBuilder() {
+                return customizer(super.toOptionsBuilder())
+            }
+        }
+        config.addresses = ["nats://localhost:4222"]
+        config.tokenSupplier = "nats-token"
+        return config
     }
 
     private static Properties propertiesOf(String key, String value) {

@@ -33,6 +33,21 @@ final class TokenTrackingBuilder extends Options.Builder {
 
     private boolean token;
 
+    TokenTrackingBuilder() {
+    }
+
+    private TokenTrackingBuilder(Options options, boolean token) {
+        super(options);
+        this.token = token;
+    }
+
+    /**
+     * @return An independent builder with the same options, which knows the same about the token
+     */
+    TokenTrackingBuilder copy() {
+        return new TokenTrackingBuilder(build(), token);
+    }
+
     /**
      * @return Whether a token or a token supplier is set
      */

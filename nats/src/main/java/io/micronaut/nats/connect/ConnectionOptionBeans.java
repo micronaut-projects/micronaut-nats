@@ -127,26 +127,45 @@ final class ConnectionOptionBeans {
         single(Argument.of(StatisticsCollector.class), builder::statisticsCollector);
         single(Argument.of(ReconnectDelayHandler.class), builder::reconnectDelayHandler);
         serverPool(builder);
-        if (!isAuthenticated(configured)) {
-            authentication(builder);
+        if (configured.getAuthHandler() == null && configured.getUsernameChars() == null) {
+            authentication(builder, configured);
         }
         if (!config.hasTls()) {
             single(Argument.of(SSLContextFactory.class), factory -> builder.sslContext(null).sslContextFactory(factory));
         }
     }
 
-    private boolean isAuthenticated(Options options) {
-        return options.getAuthHandler() != null || options.getUsernameChars() != null || config.hasToken()
-            || options.getNatsServerUris().stream().anyMatch(uri -> uri.getConnectUserInfo() != null);
+    private void authentication(Options.Builder builder, Options configured) {
+        String tokenSupplier = config.tokenSupplierName();
+        if (tokenSupplier != null) {
+            tokenSupplier(builder, tokenSupplier);
+        } else if (!hasToken(builder) && !hasUserInfo(configured)) {
+            single(Argument.of(AuthHandler.class), builder::authHandler);
+        }
     }
 
-    private void authentication(Options.Builder builder) {
-        String tokenSupplier = config.tokenSupplierName();
-        if (tokenSupplier == null) {
-            single(Argument.of(AuthHandler.class), builder::authHandler);
-        } else {
-            builder.tokenSupplier(beanContext.getBean(tokenSupplierOf(tokenSupplier)));
+    /**
+     * Registers the named token supplier unless a token is set. User info of a server URL does not prevent it: jnats
+     * sends a token of a URL instead of the supplied one, and the servers without one need the supplier.
+     */
+    private void tokenSupplier(Options.Builder builder, String name) {
+        if (!(builder instanceof TokenTrackingBuilder tracking)) {
+            throw new ConfigurationException("The token-supplier of the NATS connection '" + config.getName()
+                + "' can not be used, because its configuration returns an options builder of its own, which may already "
+                + "hold a token. Set the token supplier on that builder and remove token-supplier, or return the "
+                + "builder of super.toOptionsBuilder()");
         }
+        if (!tracking.hasToken()) {
+            builder.tokenSupplier(beanContext.getBean(tokenSupplierOf(name)));
+        }
+    }
+
+    private boolean hasToken(Options.Builder builder) {
+        return builder instanceof TokenTrackingBuilder tracking ? tracking.hasToken() : config.hasToken();
+    }
+
+    private static boolean hasUserInfo(Options options) {
+        return options.getNatsServerUris().stream().anyMatch(uri -> uri.getConnectUserInfo() != null);
     }
 
     /**

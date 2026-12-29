@@ -432,7 +432,7 @@ public class NatsConnectionFactoryConfig {
         }
 
         // return an independent builder, so changes of the caller do not leak into this configuration
-        return new Builder(builder.build());
+        return ((TokenTrackingBuilder) this.builder).copy();
     }
 
     /**
