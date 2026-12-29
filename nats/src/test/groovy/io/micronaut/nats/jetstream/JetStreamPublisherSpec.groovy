@@ -17,6 +17,7 @@ package io.micronaut.nats.jetstream
 
 import io.micronaut.context.ApplicationContext
 import io.micronaut.context.annotation.Requires
+import io.micronaut.core.type.Argument
 import io.micronaut.messaging.annotation.MessageBody
 import io.micronaut.nats.annotation.Subject
 import io.micronaut.nats.jetstream.annotation.JetStreamClient
@@ -24,12 +25,15 @@ import io.micronaut.nats.exception.NatsClientException
 import io.micronaut.nats.jetstream.annotation.JetStreamListener
 import io.micronaut.nats.jetstream.annotation.MessageTtl
 import io.micronaut.nats.jetstream.annotation.PushConsumer
+import io.micronaut.nats.serdes.NatsMessageSerDes
 import io.nats.client.JetStreamApiException
 import io.nats.client.JetStreamManagement
+import io.nats.client.Message
 import io.nats.client.PublishOptions
 import io.nats.client.api.AckPolicy
 import io.nats.client.api.PublishAck
 import io.nats.client.api.StreamInfo
+import jakarta.inject.Singleton
 import spock.lang.Unroll
 import spock.util.concurrent.PollingConditions
 
@@ -146,6 +150,9 @@ class JetStreamPublisherSpec extends AbstractJetstreamTest {
         "natsTtl"     | [io.nats.client.MessageTtl.seconds(45), "abc".bytes]                                  | "45s"
         "argument"    | [null, "abc".bytes]                                                                   | null
         "convertible" | ["never", "abc".bytes]                                                                | "never"
+        "ttlBody"     | [io.nats.client.MessageTtl.seconds(45), Duration.ofSeconds(30)]                       | "30s"
+        "onlyTtlBody" | [io.nats.client.MessageTtl.seconds(45)]                                               | "60s"
+        "twoTtls"     | [io.nats.client.MessageTtl.seconds(45), Duration.ofSeconds(30), "abc".bytes]          | "30s"
         "withOptions" | ["abc".bytes, PublishOptions.builder().build()]                                       | "60s"
         "withOptions" | ["abc".bytes, PublishOptions.builder().messageTtlSeconds(90).build()]                 | "90s"
     }
@@ -243,6 +250,15 @@ class JetStreamPublisherSpec extends AbstractJetstreamTest {
         @Subject("ttl.nats")
         PublishAck natsTtl(io.nats.client.MessageTtl ttl, byte[] data)
 
+        @Subject("ttl.body")
+        PublishAck ttlBody(@MessageBody io.nats.client.MessageTtl payload, @MessageTtl Duration ttl)
+
+        @Subject("ttl.body.only")
+        PublishAck onlyTtlBody(@MessageBody io.nats.client.MessageTtl payload)
+
+        @Subject("ttl.two")
+        PublishAck twoTtls(io.nats.client.MessageTtl ignored, @MessageTtl Duration ttl, @MessageBody byte[] data)
+
         @Subject("ttl.convertible")
         PublishAck convertible(@MessageTtl String ttl, byte[] data)
 
@@ -251,6 +267,26 @@ class JetStreamPublisherSpec extends AbstractJetstreamTest {
 
         @Subject("ttl.async")
         CompletableFuture<PublishAck> async(@MessageTtl String ttl, byte[] data)
+    }
+
+    @Singleton
+    @Requires(property = "spec.name", value = "JetStreamPublisherSpec")
+    static class TtlBodySerDes implements NatsMessageSerDes<io.nats.client.MessageTtl> {
+
+        @Override
+        io.nats.client.MessageTtl deserialize(Message message, Argument<io.nats.client.MessageTtl> type) {
+            return null
+        }
+
+        @Override
+        byte[] serialize(io.nats.client.MessageTtl data) {
+            return data.ttlString.bytes
+        }
+
+        @Override
+        boolean supports(Argument<io.nats.client.MessageTtl> type) {
+            return type.type == io.nats.client.MessageTtl
+        }
     }
 
     @Requires(property = "spec.name", value = "JetStreamPublisherSpec")

@@ -24,6 +24,7 @@ import io.micronaut.core.convert.ConversionService;
 import io.micronaut.core.type.Argument;
 import io.micronaut.inject.ExecutableMethod;
 import io.micronaut.inject.qualifiers.Qualifiers;
+import io.micronaut.messaging.annotation.MessageBody;
 import io.micronaut.nats.exception.NatsClientException;
 import io.micronaut.nats.intercept.AbstractIntroductionAdvice;
 import io.micronaut.nats.intercept.StaticPublisherState;
@@ -46,6 +47,7 @@ import reactor.core.publisher.Mono;
 import java.time.Duration;
 import java.util.Arrays;
 import java.util.Collections;
+import java.util.Comparator;
 import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.ConcurrentHashMap;
@@ -174,14 +176,19 @@ public class JetStreamIntroductionAdvice extends AbstractIntroductionAdvice impl
     }
 
     private static boolean isMessageTtlArgument(Argument<?> argument) {
-        return argument.getAnnotationMetadata().hasAnnotation(MessageTtl.class)
-            || io.nats.client.MessageTtl.class.isAssignableFrom(argument.getType());
+        return isAnnotatedWithMessageTtl(argument)
+            || (io.nats.client.MessageTtl.class.isAssignableFrom(argument.getType())
+            && !argument.getAnnotationMetadata().hasAnnotation(MessageBody.class));
+    }
+
+    private static boolean isAnnotatedWithMessageTtl(Argument<?> argument) {
+        return argument.getAnnotationMetadata().hasAnnotation(MessageTtl.class);
     }
 
     private static Optional<Argument<?>> findMessageTtlArgument(ExecutableMethod<?, ?> method) {
         return Arrays.stream(method.getArguments())
             .filter(JetStreamIntroductionAdvice::isMessageTtlArgument)
-            .findFirst();
+            .min(Comparator.comparing(argument -> !isAnnotatedWithMessageTtl(argument)));
     }
 
     private void applyMessageTtl(MethodInvocationContext<Object, Object> context,
