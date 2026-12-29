@@ -153,6 +153,26 @@ public final class NatsObservers {
     }
 
     /**
+     * @param connection The name of the connection
+     * @param bucket     The name of the bucket
+     * @param listener   The listener method
+     * @return The observation of an entry which a {@code @KeyValueListener} method is about to process
+     */
+    public NatsObservation keyValueListener(String connection, String bucket, String listener) {
+        return start(observer -> observer.keyValueListener(connection, bucket, listener));
+    }
+
+    /**
+     * @param connection The name of the connection
+     * @param bucket     The name of the bucket
+     * @param listener   The listener method
+     * @return The observation of an object which an {@code @ObjectStoreListener} method is about to process
+     */
+    public NatsObservation objectStoreListener(String connection, String bucket, String listener) {
+        return start(observer -> observer.objectStoreListener(connection, bucket, listener));
+    }
+
+    /**
      * @param call  The publish or request of a client
      * @param start Starts the observation of the call
      * @param <T>   The type of the result of the call

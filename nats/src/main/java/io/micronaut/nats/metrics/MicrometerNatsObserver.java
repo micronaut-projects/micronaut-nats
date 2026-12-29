@@ -36,9 +36,11 @@ import static io.micronaut.configuration.metrics.micrometer.MeterRegistryFactory
  * Times the listener methods as {@code nats.listener.duration} and {@code nats.jetstream.listener.duration}, the
  * publishes and requests of the NATS clients as {@code nats.producer.duration} and
  * {@code nats.producer.request.duration}, the publishes of the JetStream clients until their acknowledgement as
- * {@code nats.jetstream.producer.duration}, the requests of the service endpoints as {@code nats.service.duration} and
- * the calls of the service clients as {@code nats.service.client.duration}. The timers are tagged with the
- * {@code result}, {@code success} or {@code failure}, and the {@code exception}, which is {@code none} on success.
+ * {@code nats.jetstream.producer.duration}, the requests of the service endpoints as {@code nats.service.duration}, the
+ * calls of the service clients as {@code nats.service.client.duration} and the bucket listener methods as
+ * {@code nats.jetstream.keyvalue.listener.duration} and {@code nats.jetstream.objectstore.listener.duration}. The timers
+ * are tagged with the {@code result}, {@code success} or {@code failure}, and the {@code exception}, which is
+ * {@code none} on success.
  * Disable them with {@code micronaut.metrics.binders.nats.enabled: false}.
  *
  * @author Joachim Grimm
@@ -99,6 +101,20 @@ final class MicrometerNatsObserver implements NatsObserver {
     @Override
     public NatsObservation serviceClient(String connection, String service, String endpoint) {
         return time("nats.service.client.duration", serviceTags(connection, service, endpoint));
+    }
+
+    @Override
+    public NatsObservation keyValueListener(String connection, String bucket, String listener) {
+        return time("nats.jetstream.keyvalue.listener.duration", bucketTags(connection, bucket, listener));
+    }
+
+    @Override
+    public NatsObservation objectStoreListener(String connection, String bucket, String listener) {
+        return time("nats.jetstream.objectstore.listener.duration", bucketTags(connection, bucket, listener));
+    }
+
+    private static Tags bucketTags(String connection, String bucket, String listener) {
+        return Tags.of(CONNECTION, connection, "bucket", bucket, LISTENER, listener);
     }
 
     private static Tags serviceTags(String connection, String service, String endpoint) {

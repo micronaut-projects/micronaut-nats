@@ -52,8 +52,8 @@ import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * Runs an application with a NATS listener and a JetStream push consumer through the development runtime, against a
- * NATS server, and edits the listeners. A change applied in place restarts the consumers on the new listeners; the
+ * Runs an application with a NATS listener, a JetStream push consumer and a key value listener through the development
+ * runtime, against a NATS server, and edits the listeners. A change applied in place restarts the consumers on the new listeners; the
  * restart closes the dispatchers of the retired generation as its context stops, and the next generation subscribes on
  * the same connection, which development mode retains until a change under {@code nats} releases it. Nothing of the
  * retired generation stays reachable.
@@ -65,6 +65,7 @@ class NatsReloadTest {
     private static final String SUBJECT = "devreload.core";
     private static final String STREAM = "devreload";
     private static final String JS_SUBJECT = "devreload.js.one";
+    private static final String BUCKET = "devreload-bucket";
 
     private static final String LISTENER = """
         package example;
@@ -108,6 +109,59 @@ class NatsReloadTest {
             @PushConsumer(value = "%s", subject = "%s", durable = "devreload", ackPolicy = AckPolicy.All)
             public void receive(byte[] value) {
                 received.add("%s " + new String(value, StandardCharsets.UTF_8));
+            }
+
+            public List<String> received() {
+                return received;
+            }
+        }
+        """;
+
+    private static final String BUCKET_LISTENER = """
+        package example;
+
+        import io.micronaut.nats.jetstream.annotation.KeyValueListener;
+        import io.nats.client.api.KeyValueWatchOption;
+        import jakarta.inject.Singleton;
+
+        import java.util.List;
+        import java.util.concurrent.CopyOnWriteArrayList;
+
+        @Singleton
+        public class BucketListener {
+            private final List<String> received = new CopyOnWriteArrayList<>();
+
+            @KeyValueListener(bucket = "%s", options = KeyValueWatchOption.UPDATES_ONLY)
+            public void receive(String value) {
+                received.add("%s " + value);
+            }
+
+            public List<String> received() {
+                return received;
+            }
+        }
+        """;
+
+    private static final String UNFINISHED_BUCKET_LISTENER = """
+        package example;
+
+        import io.micronaut.nats.jetstream.annotation.KeyValueListener;
+        import io.nats.client.api.KeyValueWatchOption;
+        import jakarta.inject.Singleton;
+
+        import java.util.List;
+        import java.util.concurrent.CompletableFuture;
+        import java.util.concurrent.CompletionStage;
+        import java.util.concurrent.CopyOnWriteArrayList;
+
+        @Singleton
+        public class UnfinishedListener {
+            private final List<String> received = new CopyOnWriteArrayList<>();
+
+            @KeyValueListener(bucket = "%s", options = KeyValueWatchOption.UPDATES_ONLY)
+            public CompletionStage<Void> receive(String value) {
+                received.add("%s " + value);
+                return new CompletableFuture<>();
             }
 
             public List<String> received() {
@@ -219,39 +273,52 @@ class NatsReloadTest {
             harness.property("nats.default.jetstream.streams." + STREAM + ".subjects", "devreload.js.>");
             harness.source("example.Listener", LISTENER.formatted(SUBJECT, "first"));
             harness.source("example.PushListener", PUSH_LISTENER.formatted(STREAM, JS_SUBJECT, "first"));
+            harness.property("nats.default.jetstream.keyvalue." + BUCKET + ".storage-type", "Memory");
+            harness.source("example.BucketListener", BUCKET_LISTENER.formatted(BUCKET, "first"));
             harness.start();
             assertReloaderPresent(harness.context());
             awaitTrue("the first generation connected", () -> connections() == baseline + 1);
 
             publish(connection, jetStream, "one");
+            connection.keyValue(BUCKET).put("key", "one");
             awaitTrue("the first generation receives", () -> received(harness.context(), "example.Listener").contains("first one")
-                && received(harness.context(), "example.PushListener").contains("first one"));
+                && received(harness.context(), "example.PushListener").contains("first one")
+                && received(harness.context(), "example.BucketListener").contains("first one"));
             ReloadTck.assertFollowsReload(harness, context -> bean(context, "example.Listener"));
             int subscriptions = subscriptions();
 
             // the listener classes changed in place: the consumers are restarted on new listener beans
             Object listener = bean(harness.context(), "example.Listener");
             Object pushListener = bean(harness.context(), "example.PushListener");
+            Object bucketListener = bean(harness.context(), "example.BucketListener");
             long inPlaceStart = System.nanoTime();
-            changedInPlace(harness, "example.Listener", "example.PushListener");
+            changedInPlace(harness, "example.Listener", "example.PushListener", "example.BucketListener");
             assertNotSame(listener, bean(harness.context(), "example.Listener"));
             assertNotSame(pushListener, bean(harness.context(), "example.PushListener"));
+            assertNotSame(bucketListener, bean(harness.context(), "example.BucketListener"));
             List<String> retiredCore = received(listener);
             List<String> retiredPush = received(pushListener);
+            List<String> retiredBucket = received(bucketListener);
             listener = null;
             pushListener = null;
+            bucketListener = null;
             publish(connection, jetStream, "in-place");
+            connection.keyValue(BUCKET).put("key", "in-place");
             awaitTrue("the new listeners receive", () -> received(harness.context(), "example.Listener").equals(List.of("first in-place"))
-                && received(harness.context(), "example.PushListener").equals(List.of("first in-place")));
+                && received(harness.context(), "example.PushListener").equals(List.of("first in-place"))
+                && received(harness.context(), "example.BucketListener").equals(List.of("first in-place")));
             System.out.println("The restarted consumers received a message " + millisSince(inPlaceStart) + " ms after the change");
             assertEquals(List.of("first one"), retiredCore, "the closed dispatcher received nothing more");
             assertEquals(List.of("first one"), retiredPush, "the closed push consumer received nothing more");
-            assertEquals(subscriptions, subscriptions(), "the server has as many subscriptions as before the change");
+            assertEquals(List.of("first one"), retiredBucket, "the closed watch received nothing more");
+            awaitTrue("the server has as many subscriptions as before the change", () -> subscriptions() == subscriptions);
 
             harness.source("example.Listener", LISTENER.formatted(SUBJECT, "second"));
             harness.source("example.PushListener", PUSH_LISTENER.formatted(STREAM, JS_SUBJECT, "second"));
+            harness.source("example.BucketListener", BUCKET_LISTENER.formatted(BUCKET, "second"));
             List<String> firstCore = received(harness.context(), "example.Listener");
             List<String> firstPush = received(harness.context(), "example.PushListener");
+            List<String> firstBucket = received(harness.context(), "example.BucketListener");
             Connection retained = harness.context().getBean(Connection.class);
             JetStream firstGenerationJetStream = harness.context().getBean(JetStream.class);
             long reloadStart = System.nanoTime();
@@ -268,19 +335,50 @@ class NatsReloadTest {
             assertEquals(Connection.Status.CONNECTED, retained.getStatus());
             assertEquals(baseline + 1, connections(), "the server has the one retained connection");
             publish(connection, jetStream, "two");
+            connection.keyValue(BUCKET).put("key", "two");
             awaitTrue("the second generation receives", () -> received(harness.context(), "example.Listener").contains("second two")
-                && received(harness.context(), "example.PushListener").contains("second two"));
+                && received(harness.context(), "example.PushListener").contains("second two")
+                && received(harness.context(), "example.BucketListener").contains("second two"));
             long restarted = millisSince(reloadStart);
             assertTrue(restarted < 30_000, "the second generation received a message " + restarted + " ms after the reload started");
             System.out.println("The second generation received a message " + restarted + " ms after the reload started");
             assertEquals(List.of("first in-place"), firstCore, "the retired listener received nothing more");
             assertEquals(List.of("first in-place"), firstPush, "the retired push consumer received nothing more");
-            assertEquals(subscriptions, subscriptions(), "the server has as many subscriptions as before the restart");
+            assertEquals(List.of("first in-place"), firstBucket, "the retired watch received nothing more");
+            awaitTrue("the server has as many subscriptions as before the restart", () -> subscriptions() == subscriptions);
             ReloadTck.assertFollowsReload(harness, context -> bean(context, "example.Listener"));
 
             // neither the dispatchers of the first generation, the retained connection, nor the development-only reloader keep it reachable
             ReloadTck.assertRetiredGenerationsCollected(harness);
             management.deleteStream(STREAM);
+            connection.keyValueManagement().delete(BUCKET);
+        }
+    }
+
+    @Test
+    void aRestartReleasesAListenerWaitingOnTheExecutorOfTheRetainedConnection() throws Exception {
+        String address = "nats://" + nats.getHost() + ":" + nats.getMappedPort(CLIENT_PORT);
+        try (Connection connection = Nats.connect(address);
+             ReloadHarness harness = ReloadHarness.inDirectory(project)) {
+            harness.property("nats.default.addresses", address);
+            harness.property("nats.default.use-dispatcher-with-executor", "true");
+            harness.property("nats.default.jetstream.keyvalue." + BUCKET + ".storage-type", "Memory");
+            harness.source("example.UnfinishedListener", UNFINISHED_BUCKET_LISTENER.formatted(BUCKET, "first"));
+            harness.start();
+            Connection retained = harness.context().getBean(Connection.class);
+            assertTrue(retained.getOptions().useDispatcherWithExecutor());
+            connection.keyValue(BUCKET).put("key", "one");
+            awaitTrue("the first generation waits", () -> received(harness.context(), "example.UnfinishedListener").contains("first one"));
+
+            harness.source("example.UnfinishedListener", UNFINISHED_BUCKET_LISTENER.formatted(BUCKET, "second"));
+            harness.reload();
+            assertEquals(2, harness.generation());
+
+            ReloadTck.assertRetained(harness, retained);
+            connection.keyValue(BUCKET).put("key", "two");
+            awaitTrue("the second generation receives", () -> received(harness.context(), "example.UnfinishedListener").contains("second two"));
+            ReloadTck.assertRetiredGenerationsCollected(harness);
+            connection.keyValueManagement().delete(BUCKET);
         }
     }
 

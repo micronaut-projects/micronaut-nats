@@ -2,19 +2,42 @@ package io.micronaut.nats.jetstream
 
 import io.micronaut.context.ApplicationContext
 import io.micronaut.context.annotation.Requires
+import io.micronaut.context.event.ApplicationEventListener
+import io.micronaut.context.event.ShutdownEvent
+import io.micronaut.core.order.Ordered
 import io.micronaut.inject.qualifiers.Qualifiers
+import io.micronaut.messaging.annotation.MessageBody
 import io.micronaut.nats.annotation.NatsConnection
+import io.micronaut.nats.jetstream.annotation.Key
+import io.micronaut.nats.jetstream.annotation.KeyValueListener
 import io.micronaut.nats.jetstream.annotation.KeyValueStore
+import io.micronaut.nats.jetstream.annotation.Revision
+import io.micronaut.nats.jetstream.exception.KeyValueListenerException
+import io.micronaut.nats.jetstream.exception.KeyValueListenerExceptionHandler
+import io.micronaut.runtime.graceful.GracefulShutdownManager
 import io.nats.client.JetStreamApiException
 import io.nats.client.JetStreamManagement
 import io.nats.client.KeyValue
 import io.nats.client.KeyValueManagement
+import io.nats.client.Message
 import io.nats.client.api.KeyValueConfiguration
 import io.nats.client.api.KeyValueEntry
+import io.nats.client.api.KeyValueOperation
 import io.nats.client.api.KeyValueStatus
+import io.nats.client.api.KeyValueWatchOption
 import jakarta.inject.Inject
 import jakarta.inject.Singleton
+import org.jspecify.annotations.Nullable
+import reactor.core.publisher.Mono
+import reactor.core.publisher.Sinks
+import spock.lang.Unroll
 import spock.util.concurrent.PollingConditions
+
+import java.util.concurrent.CompletableFuture
+import java.util.concurrent.CompletionStage
+import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 
 class KeyValueSpec extends AbstractJetstreamTest {
 
@@ -164,6 +187,289 @@ class KeyValueSpec extends AbstractJetstreamTest {
     }
 
 
+    void "listeners receive the latest values, then updates and deletes"() {
+        given:
+        ApplicationContext writer = startContext()
+        writer.getBean(KeyValueHolder).keyValueBucket.put("app.color", "red")
+        writer.close()
+
+        when:
+        ApplicationContext context = startContext([listener: "replay", "kv.bucket": "examplebucket"])
+        KeyValue kv = context.getBean(KeyValueHolder).keyValueBucket
+        ReplayListener listener = context.getBean(ReplayListener)
+        kv.put("app.color", "blue")
+        kv.put("other.color", "black")
+        kv.delete("app.color")
+        kv.put("app.color", "green")
+
+        then:
+        new PollingConditions(timeout: 5).eventually {
+            listener.values == [["red", "app.color", 1L], ["blue", "app.color", 2L], ["green", "app.color", 5L]]
+            listener.changes == [["red", KeyValueOperation.PUT, 1L],
+                                 ["blue", KeyValueOperation.PUT, 2L],
+                                 [null, KeyValueOperation.DELETE, 4L],
+                                 ["green", KeyValueOperation.PUT, 5L]]
+        }
+        context.getBean(KeyValueListenerRegistry).buckets == ["examplebucket"] as Set
+        context.getBean(KeyValueListenerRegistry).getSubscriptions("examplebucket").size() == 2
+
+        cleanup:
+        context.close()
+    }
+
+    void "a listener handles its own failures and finishes an entry before the next"() {
+        given:
+        ApplicationContext context = startContext([listener: "failing"])
+        KeyValue kv = context.getBean(KeyValueHolder).keyValueBucket
+        FailingListener listener = context.getBean(FailingListener)
+
+        when:
+        kv.put("a", "fail")
+        kv.put("b", "")
+        kv.put("c", "slow")
+        kv.put("d", "next")
+
+        then:
+        new PollingConditions(timeout: 5).eventually {
+            listener.events == ["slow started", "slow finished", "next"]
+            listener.errors == [["a", "failed stage"],
+                                ["b", "The value of the key 'b' is empty, but the parameter 'value' is not nullable"]]
+        }
+
+        cleanup:
+        context.close()
+    }
+
+    void "a graceful shutdown finishes the running Mono entry and skips the buffered ones"() {
+        given:
+        ApplicationContext context = startContext([listener: "shutdown"])
+        KeyValue kv = context.getBean(KeyValueHolder).keyValueBucket
+        ShutdownListener listener = context.getBean(ShutdownListener)
+
+        when:
+        ["a", "b", "c"].each { kv.put(it, it) }
+
+        then:
+        new PollingConditions(timeout: 5).eventually {
+            listener.events == ["a started"]
+        }
+
+        when: "the other entries reached the client before the shutdown begins"
+        sleep 500
+        def shutdown = context.getBean(GracefulShutdownManager).shutdownGracefully().toCompletableFuture()
+        sleep 500
+
+        then:
+        !shutdown.done
+
+        when:
+        listener.release.tryEmitEmpty()
+        shutdown.get(5, TimeUnit.SECONDS)
+
+        then:
+        listener.events == ["a started", "a finished"]
+        listener.errors.empty
+
+        cleanup:
+        context.close()
+    }
+
+    void "closing the context stops the watches before the listeners are destroyed"() {
+        given:
+        ApplicationContext context = startContext([listener: "blocking"])
+        KeyValue kv = context.getBean(KeyValueHolder).keyValueBucket
+        BlockingListener listener = context.getBean(BlockingListener)
+
+        when:
+        ["a", "b"].each { kv.put(it, it) }
+
+        then:
+        new PollingConditions(timeout: 5).eventually {
+            listener.values == ["a"]
+        }
+
+        when: "the other entry reached the client, and the running one is released during the shutdown"
+        sleep 500
+        context.close()
+
+        then:
+        listener.values == ["a"]
+    }
+
+    @Unroll
+    void "startup fails for a listener with #problem"() {
+        when:
+        startContext([listener: problem, "nats.other.addresses": ["nats://localhost:${natsContainer.getMappedPort(4222)}"]])
+
+        then:
+        Exception e = thrown()
+        e.message.contains(message)
+
+        where:
+        problem                 | message
+        "no bucket"             | "the bucket is missing"
+        "an unknown bucket"     | "Could not watch the bucket 'unknown' on connection 'default'"
+        "contradicting options" | "UPDATES_ONLY and INCLUDE_HISTORY cannot be combined"
+        "metadata and a value"  | "META_ONLY delivers no values"
+        "a message parameter"   | "parameter 'message': a Message cannot be the value of a key"
+        "no JetStream"          | "the NATS connection 'other' has no JetStream configuration"
+    }
+
+    @Requires(property = 'spec.name', value = 'KeyValueSpec')
+    @Requires(property = 'listener', value = 'replay')
+    @Singleton
+    static class ReplayListener {
+        List<List<Object>> values = new CopyOnWriteArrayList<>()
+        List<List<Object>> changes = new CopyOnWriteArrayList<>()
+
+        @KeyValueListener(bucket = '${kv.bucket}', keys = 'app.>')
+        void onValue(@MessageBody String value, @Key String key, @Revision long revision) {
+            values.add([value, key, revision])
+        }
+
+        @KeyValueListener(bucket = 'examplebucket', keys = 'app.>')
+        void onChange(@Nullable String value, KeyValueOperation operation, KeyValueEntry entry) {
+            changes.add([value, operation, entry.revision])
+        }
+    }
+
+    @Requires(property = 'spec.name', value = 'KeyValueSpec')
+    @Requires(property = 'listener', value = 'failing')
+    @Singleton
+    static class FailingListener implements KeyValueListenerExceptionHandler {
+        List<String> events = new CopyOnWriteArrayList<>()
+        List<List<String>> errors = new CopyOnWriteArrayList<>()
+
+        @KeyValueListener('examplebucket')
+        CompletionStage<Void> onValue(String value) {
+            if (value == "fail") {
+                return CompletableFuture.failedFuture(new IllegalStateException("failed stage"))
+            }
+            if (value == "slow") {
+                events.add("slow started")
+                return CompletableFuture.runAsync({ events.add("slow finished") },
+                        CompletableFuture.delayedExecutor(500, TimeUnit.MILLISECONDS))
+            }
+            events.add(value)
+            return CompletableFuture.completedFuture(null)
+        }
+
+        @Override
+        void handle(KeyValueListenerException exception) {
+            errors.add([exception.entry.key, exception.cause.message])
+        }
+    }
+
+    @Requires(property = 'spec.name', value = 'KeyValueSpec')
+    @Requires(property = 'listener', value = 'shutdown')
+    @Singleton
+    static class ShutdownListener implements KeyValueListenerExceptionHandler {
+        List<String> events = new CopyOnWriteArrayList<>()
+        List<Throwable> errors = new CopyOnWriteArrayList<>()
+        Sinks.Empty<Void> release = Sinks.empty()
+
+        @KeyValueListener('examplebucket')
+        Mono<Void> onValue(String value) {
+            events.add("$value started".toString())
+            release.asMono().doOnSuccess { events.add("$value finished".toString()) }
+        }
+
+        @Override
+        void handle(KeyValueListenerException exception) {
+            errors.add(exception.cause)
+        }
+    }
+
+    @Requires(property = 'spec.name', value = 'KeyValueSpec')
+    @Requires(property = 'listener', value = 'blocking')
+    @Singleton
+    static class BlockingListener {
+        final List<String> values = new CopyOnWriteArrayList<>()
+        final CountDownLatch release = new CountDownLatch(1)
+
+        @KeyValueListener('examplebucket')
+        void onValue(String value) {
+            values << value
+            release.await(30, TimeUnit.SECONDS)
+        }
+    }
+
+    @Requires(property = 'spec.name', value = 'KeyValueSpec')
+    @Requires(property = 'listener', value = 'blocking')
+    @Singleton
+    static class ReleaseOnShutdown implements ApplicationEventListener<ShutdownEvent>, Ordered {
+
+        private final BlockingListener listener
+
+        ReleaseOnShutdown(BlockingListener listener) {
+            this.listener = listener
+        }
+
+        @Override
+        void onApplicationEvent(ShutdownEvent event) {
+            listener.release.countDown()
+            sleep 1000
+        }
+
+        @Override
+        int getOrder() {
+            return Ordered.LOWEST_PRECEDENCE
+        }
+    }
+
+    @Requires(property = 'spec.name', value = 'KeyValueSpec')
+    @Requires(property = 'listener', value = 'no bucket')
+    @Singleton
+    static class NoBucketListener {
+        @KeyValueListener
+        void onValue(String value) {
+        }
+    }
+
+    @Requires(property = 'spec.name', value = 'KeyValueSpec')
+    @Requires(property = 'listener', value = 'an unknown bucket')
+    @Singleton
+    static class UnknownBucketListener {
+        @KeyValueListener('unknown')
+        void onValue(String value) {
+        }
+    }
+
+    @Requires(property = 'spec.name', value = 'KeyValueSpec')
+    @Requires(property = 'listener', value = 'contradicting options')
+    @Singleton
+    static class ContradictingOptionsListener {
+        @KeyValueListener(bucket = 'examplebucket', options = [KeyValueWatchOption.UPDATES_ONLY, KeyValueWatchOption.INCLUDE_HISTORY])
+        void onValue(String value) {
+        }
+    }
+
+    @Requires(property = 'spec.name', value = 'KeyValueSpec')
+    @Requires(property = 'listener', value = 'metadata and a value')
+    @Singleton
+    static class MetadataValueListener {
+        @KeyValueListener(bucket = 'examplebucket', options = KeyValueWatchOption.META_ONLY)
+        void onValue(String value) {
+        }
+    }
+
+    @Requires(property = 'spec.name', value = 'KeyValueSpec')
+    @Requires(property = 'listener', value = 'a message parameter')
+    @Singleton
+    static class MessageParameterListener {
+        @KeyValueListener('examplebucket')
+        void onValue(Message message) {
+        }
+    }
+
+    @Requires(property = 'spec.name', value = 'KeyValueSpec')
+    @Requires(property = 'listener', value = 'no JetStream')
+    @Singleton
+    static class NoJetStreamListener {
+        @KeyValueListener(bucket = 'examplebucket', connection = 'other')
+        void onValue(String value) {
+        }
+    }
 
     @Requires(property = 'spec.name', value = 'KeyValueSpec')
     @Singleton

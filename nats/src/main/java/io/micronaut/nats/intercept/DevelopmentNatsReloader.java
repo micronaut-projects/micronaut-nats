@@ -40,10 +40,14 @@ import io.micronaut.nats.bind.NatsArgumentBinder;
 import io.micronaut.nats.bind.NatsBinderRegistry;
 import io.micronaut.nats.jetstream.annotation.JetStreamClient;
 import io.micronaut.nats.jetstream.annotation.JetStreamListener;
+import io.micronaut.nats.jetstream.annotation.KeyValueListener;
+import io.micronaut.nats.jetstream.annotation.ObjectStoreListener;
 import io.micronaut.nats.jetstream.annotation.PushConsumer;
 import io.micronaut.nats.jetstream.intercept.JetStreamConsumerAdvice;
 import io.micronaut.nats.jetstream.intercept.JetStreamIntroductionAdvice;
 import io.micronaut.nats.jetstream.intercept.JetStreamPushConsumerAdvice;
+import io.micronaut.nats.jetstream.intercept.KeyValueListenerAdvice;
+import io.micronaut.nats.jetstream.intercept.ObjectStoreListenerAdvice;
 import io.micronaut.nats.serdes.NatsMessageSerDes;
 import io.micronaut.nats.serdes.NatsMessageSerDesRegistry;
 import io.micronaut.nats.service.NatsServiceProcessor;
@@ -85,6 +89,10 @@ import java.util.stream.Stream;
  *     <li>A class change applied in place that touches none of these recreates nothing.</li>
  * </ul>
  *
+ * <p>A {@link KeyValueListener} or {@link ObjectStoreListener} method makes its bean a listener bean too, and the
+ * {@link KeyValueListenerAdvice} and {@link ObjectStoreListenerAdvice}, which close their watches and start them again,
+ * are restarted with the consumer advices.</p>
+ *
  * <p>The context creates a recreated consumer advice, or one destroyed as a dependent of a recreated bean, again at
  * once, and gives it the {@link Subject} or {@link PushConsumer} methods it gave it at startup, so that it starts
  * the consumers again on top of the new beans. That covers a bean an advice received that another module recreates,
@@ -122,7 +130,7 @@ final class DevelopmentNatsReloader {
     /**
      * The stereotypes of a listener, on the class or a method.
      */
-    private static final List<Class<? extends Annotation>> LISTENER_STEREOTYPES = List.of(NatsListener.class, JetStreamListener.class, Subject.class, PushConsumer.class, NatsService.class, NatsEndpoint.class);
+    private static final List<Class<? extends Annotation>> LISTENER_STEREOTYPES = List.of(NatsListener.class, JetStreamListener.class, Subject.class, PushConsumer.class, NatsService.class, NatsEndpoint.class, KeyValueListener.class, ObjectStoreListener.class);
 
     /**
      * The stereotypes of a client.
@@ -143,7 +151,7 @@ final class DevelopmentNatsReloader {
     /**
      * The processors that start the consumers and the services.
      */
-    private static final List<Class<?>> PROCESSORS = List.of(NatsConsumerAdvice.class, JetStreamPushConsumerAdvice.class, JetStreamConsumerAdvice.class, NatsServiceProcessor.class);
+    private static final List<Class<?>> PROCESSORS = List.of(NatsConsumerAdvice.class, JetStreamPushConsumerAdvice.class, JetStreamConsumerAdvice.class, NatsServiceProcessor.class, KeyValueListenerAdvice.class, ObjectStoreListenerAdvice.class);
 
     /**
      * The listener beans: a {@link NatsListener}, {@link JetStreamListener}, {@link Subject}, {@link PushConsumer},
