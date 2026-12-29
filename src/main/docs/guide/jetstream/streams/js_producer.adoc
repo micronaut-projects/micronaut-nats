@@ -11,3 +11,51 @@ So you can still use all header and subject functionalities as you already know.
 snippet::io.micronaut.nats.docs.jetstream.ProductClient[tags="imports,clazz", indent=0, project-base="docs-examples/example"]
 
 <1> With link:{apinats}/io/nats/client/PublishOptions.html[PublishOptions] you can define additional options for publishing message with jetstream. You can also retrieve a link:{apinats}/io/nats/client/api/PublishAck.html[PublishAck] object representing a JetStream enabled server acknowledgment.
+
+=== Message TTL
+
+With ann:nats.jetstream.annotation.MessageTtl[] the messages published by a `@JetStreamClient` expire after a given time. The value is a duration like `10s` (property placeholders are supported) or `never`. It is sent as `Nats-TTL` header and has to be at least one second and a whole number of seconds.
+
+[source,java]
+----
+@JetStreamClient
+@MessageTtl("1h") // <1>
+public interface TtlClient {
+
+    @Subject("events.default")
+    void send(byte[] data); // <2>
+
+    @Subject("events.short")
+    @MessageTtl("30s") // <3>
+    void sendShortLived(byte[] data);
+
+    @Subject("events.dynamic")
+    void send(@MessageTtl Duration ttl, byte[] data); // <4>
+
+    @Subject("events.native")
+    void send(io.nats.client.MessageTtl ttl, byte[] data); // <5>
+}
+----
+
+<1> The annotation on the type applies to all methods
+<2> Expires after one hour
+<3> The annotation on a method overrides the type
+<4> An annotated argument of type `Duration`, `String` (a duration or `never`) or anything convertible to a duration is evaluated per call and overrides the static value. A `null` argument publishes the message without ttl
+<5> Arguments of type link:{apinats}/io/nats/client/MessageTtl.html[io.nats.client.MessageTtl] are detected without the annotation
+
+A `@MessageHeader("Nats-TTL")` argument, a `Headers` argument containing `Nats-TTL` and the link:{apinats}/io/nats/client/PublishOptions.html[PublishOptions] of a call take precedence over the annotation.
+
+The stream has to allow message TTLs, the server rejects a publish with a TTL to a stream without `allow-message-ttl`. This requires a NATS server 2.11 or newer. `subject-delete-marker-ttl` is optional, requires `allow-message-ttl` and leaves a marker when the last message of a subject expires. A message TTL shorter than `subject-delete-marker-ttl` is raised to it by the server, so keep the marker TTL at or below the shortest message TTL.
+
+[configuration]
+----
+nats:
+  default:
+    jetstream:
+      streams:
+        events:
+          subjects:
+            - events.>
+          allow-message-ttl: true
+          subject-delete-marker-ttl: 10s
+----

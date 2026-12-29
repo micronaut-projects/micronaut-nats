@@ -18,7 +18,11 @@ package io.micronaut.nats.annotation
 
 import io.micronaut.context.ApplicationContext
 import io.micronaut.context.annotation.Requires
+import io.micronaut.core.type.Argument
 import io.micronaut.nats.AbstractNatsTest
+import io.micronaut.nats.serdes.NatsMessageSerDes
+import io.nats.client.MessageTtl
+import jakarta.inject.Singleton
 import io.micronaut.serde.annotation.Serdeable
 import spock.util.concurrent.PollingConditions
 
@@ -63,6 +67,24 @@ class PojoBindingSpec extends AbstractNatsTest {
         applicationContext.close()
     }
 
+    void "test a plain client sends an argument of the jnats ttl type as body"() {
+        ApplicationContext applicationContext = startContext()
+        PollingConditions conditions = new PollingConditions(timeout: 3)
+        TtlBodyProducer producer = applicationContext.getBean(TtlBodyProducer)
+        TtlBodyConsumer consumer = applicationContext.getBean(TtlBodyConsumer)
+
+        when:
+        producer.go(MessageTtl.seconds(30))
+
+        then:
+        conditions.eventually {
+            consumer.messages == ["30s"]
+        }
+
+        cleanup:
+        applicationContext.close()
+    }
+
     @Serdeable
     static class Person {
         String name
@@ -85,6 +107,46 @@ class PojoBindingSpec extends AbstractNatsTest {
 
         @Subject("pojo")
         void listen(Person data) {
+            messages.add(data)
+        }
+    }
+
+    @Singleton
+    @Requires(property = "spec.name", value = "PojoBindingSpec")
+    static class TtlBodySerDes implements NatsMessageSerDes<MessageTtl> {
+
+        @Override
+        MessageTtl deserialize(io.nats.client.Message message, Argument<MessageTtl> type) {
+            return null
+        }
+
+        @Override
+        byte[] serialize(MessageTtl data) {
+            return data.ttlString.bytes
+        }
+
+        @Override
+        boolean supports(Argument<MessageTtl> type) {
+            return type.type == MessageTtl
+        }
+    }
+
+    @Requires(property = "spec.name", value = "PojoBindingSpec")
+    @NatsClient
+    static interface TtlBodyProducer {
+
+        @Subject("ttl-body")
+        void go(MessageTtl ttl)
+    }
+
+    @Requires(property = "spec.name", value = "PojoBindingSpec")
+    @NatsListener
+    static class TtlBodyConsumer {
+
+        public static List<String> messages = []
+
+        @Subject("ttl-body")
+        void listen(String data) {
             messages.add(data)
         }
     }

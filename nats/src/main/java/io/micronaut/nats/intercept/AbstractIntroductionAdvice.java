@@ -265,10 +265,20 @@ public abstract class AbstractIntroductionAdvice {
             .filter(arg -> arg.getAnnotationMetadata().hasAnnotation(
                 MessageBody.class)).findFirst().orElseGet(
                 () -> Arrays.stream(method.getArguments())
-                    .filter(
-                        arg -> !arg.getAnnotationMetadata().hasStereotype(Subject.class))
+                    .filter(this::canBeImplicitBody)
                     .findFirst()
                     .orElse(null)));
+    }
+
+    /**
+     * Decides whether an argument without {@code @MessageBody} can be the implicit message body.
+     *
+     * @param argument the method argument
+     * @return true if the argument can be the body
+     * @since 5.2.0
+     */
+    protected boolean canBeImplicitBody(Argument<?> argument) {
+        return !argument.getAnnotationMetadata().hasStereotype(Subject.class);
     }
 
 }
