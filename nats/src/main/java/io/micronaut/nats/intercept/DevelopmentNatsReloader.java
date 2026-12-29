@@ -46,6 +46,10 @@ import io.micronaut.nats.jetstream.intercept.JetStreamIntroductionAdvice;
 import io.micronaut.nats.jetstream.intercept.JetStreamPushConsumerAdvice;
 import io.micronaut.nats.serdes.NatsMessageSerDes;
 import io.micronaut.nats.serdes.NatsMessageSerDesRegistry;
+import io.micronaut.nats.service.NatsServiceProcessor;
+import io.micronaut.nats.service.annotation.NatsEndpoint;
+import io.micronaut.nats.service.annotation.NatsService;
+import io.micronaut.nats.service.annotation.NatsServiceClient;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -58,22 +62,23 @@ import java.util.Set;
 import java.util.stream.Stream;
 
 /**
- * Keeps the NATS consumers, JetStream push consumers, publishers and serializers in step with the code in
+ * Keeps the NATS consumers, JetStream push consumers, services, publishers and serializers in step with the code in
  * development mode. It exists only in development mode, so nothing of it is on the path of a message consumed or
  * published.
  *
  * <ul>
- *     <li>A definition of a listener bean, with {@link NatsListener}, {@link JetStreamListener}, {@link Subject} or
- *     {@link PushConsumer} on the class or on a method, registered or removed, or a listener
- *     class changed in place, restarts the consumers: the changed listener beans are recreated, then the
- *     {@link NatsConsumerAdvice}, the {@link JetStreamPushConsumerAdvice} and the {@link JetStreamConsumerAdvice}, which
- *     close the dispatcher of every consumer they started.</li>
- *     <li>A {@link NatsMessageSerDes}, {@link NatsArgumentBinder}, {@link NatsClient} or {@link JetStreamClient}
- *     definition registered or removed, a class of one of them, of a registry, or of a factory that produces one,
- *     changed in place, or a class change
- *     applied in place that retires a classloader, recreates the serializer registry, the binder registry, the
- *     {@link NatsIntroductionAdvice} and the {@link JetStreamIntroductionAdvice}, which cache the publisher state by
- *     method. The beans that received them, the client beans and the consumer advices among them, are destroyed with
+ *     <li>A definition of a listener bean, with {@link NatsListener}, {@link JetStreamListener}, {@link Subject},
+ *     {@link PushConsumer}, {@link NatsService} or {@link NatsEndpoint} on the class or on a method, registered or
+ *     removed, or a listener class changed in place, restarts the consumers: the changed listener beans are recreated,
+ *     then the {@link NatsConsumerAdvice}, the {@link JetStreamPushConsumerAdvice}, the
+ *     {@link JetStreamConsumerAdvice} and the {@link NatsServiceProcessor}, which close the dispatcher of every
+ *     consumer and endpoint they started.</li>
+ *     <li>A {@link NatsMessageSerDes}, {@link NatsArgumentBinder}, {@link NatsClient}, {@link JetStreamClient} or
+ *     {@link NatsServiceClient} definition registered or removed, a class of one of them, of a registry, or of a
+ *     factory that produces one, changed in place, or a class change applied in place that retires a classloader,
+ *     recreates the serializer registry, the binder registry, the {@link NatsIntroductionAdvice}, the
+ *     {@link JetStreamIntroductionAdvice} and the {@link NatsServiceIntroductionAdvice}, which cache what they send
+ *     by method. The beans that received them, the client beans and the consumer advices among them, are destroyed with
  *     them, as the dependency graph records, and the consumers are restarted. A serializer, binder or client created
  *     already whose class, or the factory that produces it, changed in place is recreated first, so that the new
  *     registries receive what its changed constructor or factory method makes now, not the instance made before.</li>
@@ -84,6 +89,9 @@ import java.util.stream.Stream;
  * once, and gives it the {@link Subject} or {@link PushConsumer} methods it gave it at startup, so that it starts
  * the consumers again on top of the new beans. That covers a bean an advice received that another module recreates,
  * such as a JSON mapper.</p>
+ *
+ * <p>The context does not create a destroyed {@link NatsServiceProcessor} again by itself, so this reloader fetches it
+ * after a change, which starts the services of the {@link NatsService} beans again.</p>
  *
  * <p>A change that restarts the application is ignored: the new context starts new consumers, and the one it
  * replaces closes its own as it stops. The consumer advices have no way to stop the consumers of one bean, so a
@@ -109,23 +117,23 @@ final class DevelopmentNatsReloader {
     /**
      * The class stereotypes of a listener.
      */
-    private static final List<Class<? extends Annotation>> LISTENER_CLASSES = List.of(NatsListener.class, JetStreamListener.class);
+    private static final List<Class<? extends Annotation>> LISTENER_CLASSES = List.of(NatsListener.class, JetStreamListener.class, NatsService.class);
 
     /**
      * The stereotypes of a listener, on the class or a method.
      */
-    private static final List<Class<? extends Annotation>> LISTENER_STEREOTYPES = List.of(NatsListener.class, JetStreamListener.class, Subject.class, PushConsumer.class);
+    private static final List<Class<? extends Annotation>> LISTENER_STEREOTYPES = List.of(NatsListener.class, JetStreamListener.class, Subject.class, PushConsumer.class, NatsService.class, NatsEndpoint.class);
 
     /**
      * The stereotypes of a client.
      */
-    private static final List<Class<? extends Annotation>> CLIENTS = List.of(NatsClient.class, JetStreamClient.class);
+    private static final List<Class<? extends Annotation>> CLIENTS = List.of(NatsClient.class, JetStreamClient.class, NatsServiceClient.class);
 
     /**
      * The beans that cache what they were built from: the serializer and binder registries, which hold the beans
-     * registered when they were created, and the client advices, which cache the publisher state by method.
+     * registered when they were created, and the client advices, which cache what they send by method.
      */
-    private static final List<Class<?>> REGISTRIES = List.of(NatsMessageSerDesRegistry.class, NatsBinderRegistry.class, NatsIntroductionAdvice.class, JetStreamIntroductionAdvice.class);
+    private static final List<Class<?>> REGISTRIES = List.of(NatsMessageSerDesRegistry.class, NatsBinderRegistry.class, NatsIntroductionAdvice.class, JetStreamIntroductionAdvice.class, NatsServiceIntroductionAdvice.class);
 
     /**
      * The types of a class whose change makes the registries stale.
@@ -133,13 +141,13 @@ final class DevelopmentNatsReloader {
     private static final List<Class<?>> REGISTERED_TYPES = List.of(NatsMessageSerDes.class, NatsMessageSerDesRegistry.class, NatsArgumentBinder.class, NatsBinderRegistry.class);
 
     /**
-     * The method processors that start the consumers.
+     * The processors that start the consumers and the services.
      */
-    private static final List<Class<?>> PROCESSORS = List.of(NatsConsumerAdvice.class, JetStreamPushConsumerAdvice.class, JetStreamConsumerAdvice.class);
+    private static final List<Class<?>> PROCESSORS = List.of(NatsConsumerAdvice.class, JetStreamPushConsumerAdvice.class, JetStreamConsumerAdvice.class, NatsServiceProcessor.class);
 
     /**
-     * The listener beans: a {@link NatsListener}, {@link JetStreamListener}, {@link Subject} or {@link PushConsumer}
-     * on the class, or on an executable method.
+     * The listener beans: a {@link NatsListener}, {@link JetStreamListener}, {@link Subject}, {@link PushConsumer},
+     * {@link NatsService} or {@link NatsEndpoint} on the class, or on an executable method.
      */
     private static final Qualifier<Object> LISTENERS = new ListenerQualifier();
 
@@ -182,7 +190,17 @@ final class DevelopmentNatsReloader {
         if (registries || !listeners.isEmpty()) {
             List<Object> registered = registries ? changedRegisteredBeans(change) : List.of();
             restartConsumers(registered, registries, listeners, registries ? "a serializer, a binder or a NATS client changed" : listeners + " changed");
+        } else {
+            startServices();
         }
+    }
+
+    /**
+     * Creates the {@link NatsServiceProcessor} again if it was destroyed, by this reloader or with a bean that another
+     * module recreated, which starts the services.
+     */
+    private void startServices() {
+        beanContext.findBean(NatsServiceProcessor.class);
     }
 
     /**
@@ -400,15 +418,15 @@ final class DevelopmentNatsReloader {
             addActiveBeans(beans, REGISTRIES);
         }
         addActiveBeans(beans, PROCESSORS);
-        if (beans.isEmpty()) {
-            return;
+        if (!beans.isEmpty()) {
+            LOG.debug("Restarting the NATS consumers: {}", reason);
+            for (Object bean : beans) {
+                // false for a bean destroyed with one recreated before it, and for all of them in a context that does
+                // not track bean dependencies: they are kept, and the consumers keep running until a restart
+                context.recreate(bean);
+            }
         }
-        LOG.debug("Restarting the NATS consumers: {}", reason);
-        for (Object bean : beans) {
-            // false for a bean destroyed with one recreated before it, and for all of them in a context that does
-            // not track bean dependencies: they are kept, and the consumers keep running until a restart
-            context.recreate(bean);
-        }
+        startServices();
     }
 
     /**

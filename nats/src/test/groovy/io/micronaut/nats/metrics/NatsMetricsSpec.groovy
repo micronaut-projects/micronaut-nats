@@ -26,6 +26,11 @@ import io.micronaut.nats.jetstream.annotation.JetStreamClient
 import io.micronaut.nats.jetstream.annotation.JetStreamConsumer
 import io.micronaut.nats.jetstream.annotation.JetStreamListener
 import io.micronaut.nats.jetstream.annotation.PushConsumer
+import io.micronaut.nats.service.NatsServiceErrorException
+import io.micronaut.nats.service.NatsServiceException
+import io.micronaut.nats.service.annotation.NatsEndpoint
+import io.micronaut.nats.service.annotation.NatsService
+import io.micronaut.nats.service.annotation.NatsServiceClient
 import io.nats.client.Connection
 import io.nats.client.JetStreamManagement
 import io.nats.client.Nats
@@ -296,6 +301,54 @@ class NatsMetricsSpec extends AbstractJetstreamTest {
         context.close()
     }
 
+    void "the requests of a service and of its client are timed with their outcome"() {
+        given:
+        ApplicationContext context = startContext("listeners": "service")
+        Connection connection = context.getBean(Connection)
+        MetricsServiceClient client = context.getBean(MetricsServiceClient)
+        MeterRegistry registry = context.getBean(MeterRegistry)
+
+        expect:
+        client.take(1) == 1
+
+        when:
+        client.take(-1)
+
+        then:
+        thrown(NatsServiceErrorException)
+
+        when:
+        client.take(0)
+
+        then:
+        thrown(NatsServiceErrorException)
+        connection.request("metrics.service.take", "one".bytes, Duration.ofSeconds(5)) != null
+
+        when:
+        client.absent(1)
+
+        then:
+        thrown(NatsNoRespondersException)
+        conditions.eventually {
+            assert serviceTimer(registry, "nats.service.duration", "take", "success", "none")?.count() == 1
+            assert serviceTimer(registry, "nats.service.duration", "take", "failure",
+                    "NatsServiceException")?.count() == 1
+            assert serviceTimer(registry, "nats.service.duration", "take", "failure",
+                    "IllegalStateException")?.count() == 1
+            assert serviceTimer(registry, "nats.service.duration", "take", "failure",
+                    "SerializationException")?.count() == 1
+            assert serviceTimer(registry, "nats.service.client.duration", "take", "success", "none")?.count() == 1
+            assert serviceTimer(registry, "nats.service.client.duration", "take", "failure",
+                    "NatsServiceErrorException")?.count() == 2
+            assert serviceTimer(registry, "nats.service.client.duration", "absent", "failure",
+                    "NatsNoRespondersException")?.count() == 1
+        }
+        registry.find("nats.listener.duration").timers().empty
+
+        cleanup:
+        context.close()
+    }
+
     void "the pending messages of the durable consumers are gauged"() {
         given:
         Connection setup = Nats.connect("nats://localhost:${natsContainer.getMappedPort(4222)}")
@@ -409,6 +462,14 @@ class NatsMetricsSpec extends AbstractJetstreamTest {
                                      String exception) {
         return registry.find(timer)
                 .tags("connection", "default", "client", "CoreClient." + method,
+                        "result", result, "exception", exception)
+                .timer()
+    }
+
+    private static Timer serviceTimer(MeterRegistry registry, String name, String endpoint, String result,
+                                      String exception) {
+        return registry.find(name)
+                .tags("connection", "default", "service", "Metrics", "endpoint", endpoint,
                         "result", result, "exception", exception)
                 .timer()
     }
@@ -535,6 +596,34 @@ class NatsMetricsSpec extends AbstractJetstreamTest {
 
         @Subject("metrics.nobody")
         String unanswered(String data)
+    }
+
+    @NatsService(name = "Metrics", version = "1.0.0")
+    @Requires(property = "spec.name", value = "NatsMetricsSpec")
+    @Requires(property = "listeners", value = "service")
+    static class MetricsService {
+
+        @NatsEndpoint(subject = "metrics.service.take")
+        int take(int quantity) {
+            if (quantity < 0) {
+                throw new NatsServiceException(400, "negative")
+            }
+            if (quantity == 0) {
+                throw new IllegalStateException("none left")
+            }
+            return quantity
+        }
+    }
+
+    @NatsServiceClient("Metrics")
+    @Requires(property = "spec.name", value = "NatsMetricsSpec")
+    static interface MetricsServiceClient {
+
+        @NatsEndpoint(subject = "metrics.service.take")
+        int take(int quantity)
+
+        @NatsEndpoint(subject = "metrics.service.absent")
+        int absent(int quantity)
     }
 
     @Around

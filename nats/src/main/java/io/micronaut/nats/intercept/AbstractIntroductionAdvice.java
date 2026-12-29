@@ -139,27 +139,8 @@ public abstract class AbstractIntroductionAdvice {
                                        Argument<?> bodyArgument, NatsMessageSerDes<Object> serDes,
                                        Optional<String> subjectOptional) {
         NatsMessage.Builder builder = NatsMessage.builder();
-        Argument<?>[] arguments = context.getArguments();
         Map<String, Object> parameterValues = context.getParameterValueMap();
-        for (Argument<?> argument : arguments) {
-            AnnotationValue<MessageHeader> headerAnn = argument.getAnnotation(MessageHeader.class);
-            boolean headersObject = argument.getType() == Headers.class;
-            if (headerAnn != null) {
-                Map.Entry<String, List<String>> entry =
-                    getNameAndValue(argument, headerAnn, parameterValues);
-                String name = entry.getKey();
-                List<String> value = entry.getValue();
-                if (value.isEmpty() && headers.containsKey(name)) {
-                    headers.remove(name);
-                } else {
-                    headers.put(name, value);
-                }
-            } else if (headersObject) {
-                Headers dynamicHeaders = (Headers) parameterValues.get(argument.getName());
-                dynamicHeaders.forEach(headers::put);
-            }
-
-        }
+        bindHeaders(context, headers);
 
         if (!headers.isEmpty()) {
             builder.headers(headers);
@@ -189,13 +170,43 @@ public abstract class AbstractIntroductionAdvice {
         Optional<String> subject =
             method.findAnnotation(Subject.class).flatMap(AnnotationValue::stringValue);
 
-        String connection = method.stringValue(NatsConnection.class, "connection")
-            .orElse(NatsConnection.DEFAULT_CONNECTION);
+        String connection = connectionName(method);
 
         Argument<?> bodyArgument = findBodyArgument(method).orElseThrow(
             () -> new NatsClientException(
                 "No valid message body argument found for method: " + method));
 
+        Headers methodHeaders = methodHeaders(method);
+        NatsMessageSerDes<?> serDes = bodySerDes(bodyArgument);
+        ReactivePublisher reactivePublisher = reactivePublisher(connection);
+
+        return new StaticPublisherState(subject.orElse(null), bodyArgument,
+            methodHeaders, method.getReturnType(), connection, serDes, reactivePublisher);
+    }
+
+    final void bindHeaders(MethodInvocationContext<Object, Object> context, Headers headers) {
+        Map<String, Object> parameterValues = context.getParameterValueMap();
+        for (Argument<?> argument : context.getArguments()) {
+            AnnotationValue<MessageHeader> headerAnn = argument.getAnnotation(MessageHeader.class);
+            boolean headersObject = argument.getType() == Headers.class;
+            if (headerAnn != null) {
+                Map.Entry<String, List<String>> entry =
+                    getNameAndValue(argument, headerAnn, parameterValues);
+                String name = entry.getKey();
+                List<String> value = entry.getValue();
+                if (value.isEmpty() && headers.containsKey(name)) {
+                    headers.remove(name);
+                } else {
+                    headers.put(name, value);
+                }
+            } else if (headersObject) {
+                Headers dynamicHeaders = (Headers) parameterValues.get(argument.getName());
+                dynamicHeaders.forEach(headers::put);
+            }
+        }
+    }
+
+    final Headers methodHeaders(ExecutableMethod<?, ?> method) {
         Headers methodHeaders = new Headers();
 
         List<AnnotationValue<MessageHeader>> headerAnnotations =
@@ -210,18 +221,27 @@ public abstract class AbstractIntroductionAdvice {
                 methodHeaders.put(name, value);
             }
         });
+        return methodHeaders;
+    }
 
-        NatsMessageSerDes<?> serDes =
-            serDesRegistry.findSerdes(bodyArgument).orElseThrow(
-                () -> new NatsClientException(
-                    String.format(
-                        "Could not find a serializer for the body argument of type "
-                            + "[%s]",
-                        bodyArgument.getType().getName())));
+    final String connectionName(ExecutableMethod<?, ?> method) {
+        return method.stringValue(NatsConnection.class, "connection")
+            .orElse(NatsConnection.DEFAULT_CONNECTION);
+    }
 
-        ReactivePublisher reactivePublisher;
+    @SuppressWarnings("java:S1452")
+    final NatsMessageSerDes<?> bodySerDes(Argument<?> bodyArgument) {
+        return serDesRegistry.findSerdes(bodyArgument).orElseThrow(
+            () -> new NatsClientException(
+                String.format(
+                    "Could not find a serializer for the body argument of type "
+                        + "[%s]",
+                    bodyArgument.getType().getName())));
+    }
+
+    final ReactivePublisher reactivePublisher(String connection) {
         try {
-            reactivePublisher = beanContext.getBean(ReactivePublisher.class,
+            return beanContext.getBean(ReactivePublisher.class,
                 Qualifiers.byName(connection));
         } catch (Exception e) {
             throw new NatsClientException(
@@ -230,12 +250,9 @@ public abstract class AbstractIntroductionAdvice {
                     connection),
                 e);
         }
-
-        return new StaticPublisherState(subject.orElse(null), bodyArgument,
-            methodHeaders, method.getReturnType(), connection, serDes, reactivePublisher);
     }
 
-    private Optional<String> findSubjectKey(MethodInvocationContext<Object, Object> method) {
+    final Optional<String> findSubjectKey(MethodInvocationContext<Object, Object> method) {
         Map<String, Object> argumentValues = method.getParameterValueMap();
         return Arrays.stream(method.getArguments())
             .filter(arg -> arg.getAnnotationMetadata().hasAnnotation(Subject.class))

@@ -69,11 +69,19 @@ public final class NatsObservers {
      * @return The name of the listener method for the observers, {@code SimpleClass.method}
      */
     public static String listenerName(BeanDefinition<?> definition, ExecutableMethod<?, ?> method) {
+        return targetType(definition).getSimpleName() + "." + method.getMethodName();
+    }
+
+    /**
+     * @param definition The definition of a bean
+     * @return The class of the bean, for an AOP proxy the one it proxies
+     */
+    @SuppressWarnings("java:S1452")
+    public static Class<?> targetType(BeanDefinition<?> definition) {
         BeanDefinition<?> target = definition instanceof DelegatingBeanDefinition<?> delegating
             ? delegating.getTarget()
             : definition;
-        Class<?> type = target instanceof ProxyBeanDefinition<?> proxy ? proxy.getTargetType() : target.getBeanType();
-        return type.getSimpleName() + "." + method.getMethodName();
+        return target instanceof ProxyBeanDefinition<?> proxy ? proxy.getTargetType() : target.getBeanType();
     }
 
     /**
@@ -122,6 +130,26 @@ public final class NatsObservers {
      */
     public NatsObservation jetStreamPublish(String connection, String client) {
         return start(observer -> observer.jetStreamPublish(connection, client));
+    }
+
+    /**
+     * @param connection The name of the connection
+     * @param service    The name of the service
+     * @param endpoint   The name of the endpoint
+     * @return The observation of a request which a {@code @NatsService} endpoint is about to handle
+     */
+    public NatsObservation serviceEndpoint(String connection, String service, String endpoint) {
+        return start(observer -> observer.serviceEndpoint(connection, service, endpoint));
+    }
+
+    /**
+     * @param connection The name of the connection
+     * @param service    The name of the service
+     * @param endpoint   The name of the endpoint
+     * @return The observation of a request which a {@code @NatsServiceClient} method is about to send
+     */
+    public NatsObservation serviceClient(String connection, String service, String endpoint) {
+        return start(observer -> observer.serviceClient(connection, service, endpoint));
     }
 
     /**

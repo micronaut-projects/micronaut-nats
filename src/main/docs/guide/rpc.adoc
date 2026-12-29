@@ -99,3 +99,5 @@ A request that gets no reply fails with a `NatsRequestException`, which is a `Na
 |===
 
 The exception of jnats or of Reactor is its cause, and `getMessages()` returns the request. A blocking method throws it, a reactive one signals it as its error. A reply that arrives but cannot be deserialized is not a `NatsRequestException`.
+
+A `@NatsClient` doesn't look for the errors of a <<service, NATS service>>, so call one with a `@NatsServiceClient`, see <<serviceClient, Calling a service>>.

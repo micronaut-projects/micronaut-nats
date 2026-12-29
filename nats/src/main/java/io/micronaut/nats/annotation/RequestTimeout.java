@@ -23,8 +23,9 @@ import java.lang.annotation.RetentionPolicy;
 import java.lang.annotation.Target;
 
 /**
- * How long a method of a {@link NatsClient} waits for the reply to its request. It applies only to
- * {@link NatsClient} methods that wait for a reply: it has no effect on methods that only publish, on listeners or on
+ * How long a method of a {@link NatsClient} or of a
+ * {@link io.micronaut.nats.service.annotation.NatsServiceClient} waits for the reply to its request. It applies only to
+ * the methods of these clients that wait for a reply: it has no effect on methods that only publish, on listeners or on
  * JetStream clients. On a method it takes precedence over the type, and both take precedence over the
  * {@code request-timeout} of the connection.
  *

@@ -48,19 +48,33 @@ dependency:micronaut-micrometer-core[groupId="io.micronaut.micrometer"]
 |`connection`, `client`, `result`, `exception`
 |The publishes of the `@JetStreamClient` methods, until the server acknowledges them
 
+|`nats.service.duration`
+|Timer
+|`connection`, `service`, `endpoint`, `result`, `exception`
+|The requests which the `@NatsService` endpoints handle, until the reply is sent
+
+|`nats.service.client.duration`
+|Timer
+|`connection`, `service`, `endpoint`, `result`, `exception`
+|The calls of the `@NatsServiceClient` methods, from the request until the reply or the failure
+
 |`nats.jetstream.consumer.pending`, `nats.jetstream.consumer.ack.pending`
 |Gauge
 |`connection`, `stream`, `consumer`
 |The messages which are not yet delivered to the consumer, and those which are delivered but not yet acknowledged
 |===
 
-The `subject` tag is the subscribed subject, such as `orders.*`. The `listener` and `client` tags are the simple name of the class and the method, such as `OrderListener.receive`. The `consumer` tag of a `@PushConsumer` without a durable is `none`.
+The `subject` tag is the subscribed subject, such as `orders.*`. The `listener` and `client` tags are the simple name of the class and the method, such as `OrderListener.receive`. The `consumer` tag of a `@PushConsumer` without a durable is `none`. The `service` and `endpoint` tags are the names of the service and of the endpoint, which for a client are those that `@NatsServiceClient` and `@NatsEndpoint` declare.
 
-The `result` tag is `success` or `failure`, and the `exception` tag is the simple name of the class of the exception, or `none` on success. A message whose arguments can not be bound is a failure too, and so is a cancelled publish or request, with a `CancellationException`.
+The `result` tag is `success` or `failure`, and the `exception` tag is the simple name of the class of the exception, or `none` on success. A message whose arguments can not be bound is a failure too, and so is a reactive publish, request or service call whose subscription is cancelled, with a `CancellationException`.
 
 The timer of a `@NatsListener`, `@JetStreamConsumer` or `@PushConsumer` method includes a returned `CompletionStage` or publisher, and lasts until a Kotlin `suspend` function has its result. A failure of any of these counts as a failure of the message.
 
-A `@NatsClient` or `@JetStreamClient` call whose body can not be serialized fails before anything is sent, and is not counted. Neither is a request whose request timeout is invalid.
+A request is a failure of an endpoint when it gets an error as the reply, also one that a `NatsServiceException` asks for, or when the reply can not be sent. The `exception` tag is that of the exception which led to the error. Requests of the endpoints are not counted in `nats.listener.duration`.
+
+A call of a `@NatsServiceClient` method is a failure when it gets an error reply, no reply or a reply which can not be deserialized. A method that returns a `Message` succeeds with any reply. A reactive method is timed for each subscription.
+
+A `@NatsClient`, `@JetStreamClient` or `@NatsServiceClient` call whose message can not be built, such as one whose body can not be serialized, is not counted. Neither is a request whose request timeout is invalid.
 
 Publishes and requests with the `Connection` or `JetStream` beans are not timed.
 

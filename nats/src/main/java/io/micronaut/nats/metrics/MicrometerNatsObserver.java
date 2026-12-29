@@ -35,9 +35,11 @@ import static io.micronaut.configuration.metrics.micrometer.MeterRegistryFactory
 /**
  * Times the listener methods as {@code nats.listener.duration} and {@code nats.jetstream.listener.duration}, the
  * publishes and requests of the NATS clients as {@code nats.producer.duration} and
- * {@code nats.producer.request.duration}, and the publishes of the JetStream clients until their acknowledgement as
- * {@code nats.jetstream.producer.duration}. The timers are tagged with the {@code result}, {@code success} or
- * {@code failure}, and the {@code exception}, which is {@code none} on success. Disable them with {@code micronaut.metrics.binders.nats.enabled: false}.
+ * {@code nats.producer.request.duration}, the publishes of the JetStream clients until their acknowledgement as
+ * {@code nats.jetstream.producer.duration}, the requests of the service endpoints as {@code nats.service.duration} and
+ * the calls of the service clients as {@code nats.service.client.duration}. The timers are tagged with the
+ * {@code result}, {@code success} or {@code failure}, and the {@code exception}, which is {@code none} on success.
+ * Disable them with {@code micronaut.metrics.binders.nats.enabled: false}.
  *
  * @author Joachim Grimm
  * @since 5.2.0
@@ -51,6 +53,8 @@ final class MicrometerNatsObserver implements NatsObserver {
     private static final String CONNECTION = "connection";
     private static final String LISTENER = "listener";
     private static final String CLIENT = "client";
+    private static final String SERVICE = "service";
+    private static final String ENDPOINT = "endpoint";
 
     private final BeanProvider<MeterRegistry> meterRegistryProvider;
 
@@ -85,6 +89,20 @@ final class MicrometerNatsObserver implements NatsObserver {
     @Override
     public NatsObservation jetStreamPublish(String connection, String client) {
         return time("nats.jetstream.producer.duration", Tags.of(CONNECTION, connection, CLIENT, client));
+    }
+
+    @Override
+    public NatsObservation serviceEndpoint(String connection, String service, String endpoint) {
+        return time("nats.service.duration", serviceTags(connection, service, endpoint));
+    }
+
+    @Override
+    public NatsObservation serviceClient(String connection, String service, String endpoint) {
+        return time("nats.service.client.duration", serviceTags(connection, service, endpoint));
+    }
+
+    private static Tags serviceTags(String connection, String service, String endpoint) {
+        return Tags.of(CONNECTION, connection, SERVICE, service, ENDPOINT, endpoint);
     }
 
     private NatsObservation time(String name, Tags tags) {
