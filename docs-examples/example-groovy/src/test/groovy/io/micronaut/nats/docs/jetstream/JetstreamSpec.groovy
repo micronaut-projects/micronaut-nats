@@ -17,11 +17,13 @@ import static org.awaitility.Awaitility.await
 
 @MicronautTest
 @Property(name = "spec.name", value = "JetstreamSpec")
+@Property(name = "nats.default.jetstream.streams.events.consumers.order-processor.ack-wait", value = "30s")
 class JetstreamSpec extends Specification implements TestPropertyProvider{
     @Inject ProductClient productClient
     @Inject ProductListener productListener
     @Inject JetStreamManagement jsm
     @Inject PullConsumerHelper pullConsumerHelper
+    @Inject ConsumerContextHelper consumerContextHelper
 
 
     void "simple producer"() {
@@ -69,6 +71,7 @@ class JetstreamSpec extends Specification implements TestPropertyProvider{
         await().atMost(10, SECONDS).until {
             pullConsumerHelper.pullMessages().size() == 2
         }
+        consumerContextHelper.fetchMessages().size() == 2
 
     }
 
