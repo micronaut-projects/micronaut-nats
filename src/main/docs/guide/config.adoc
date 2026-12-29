@@ -173,7 +173,7 @@ nats:
 
 <1> The name of the bean, given with `@Named("nats-token")`
 
-The supplier is not used for a connection with `credentials`, `nkey-seed`, `token` or `username`. Credentials in a server URL do not disable it: a token in the URL is sent to that server instead of the supplied one, and a user and password in the URL are sent together with the supplied token. A replacement `NatsConnectionFactoryConfig` has to return the options builder of `super.toOptionsBuilder()` to be combined with `token-supplier`. A token set on that builder is preferred to the supplier.
+The supplier is not used for a connection with `credentials`, `nkey-seed`, `token` or `username`. A token in a server URL does not disable it, that server receives the token of the URL instead of the supplied one. A user and password in a server URL can not be combined with `token-supplier`, the connection fails to be created. A replacement `NatsConnectionFactoryConfig` has to return the options builder of `super.toOptionsBuilder()` to be combined with `token-supplier`. A token set on that builder is preferred to the supplier. An `AuthHandler` bean is not used if the replacement returns an options builder of its own, set the authentication on that builder instead.
 
 An NKey seed, and the JWT that belongs to it, can also be configured directly:
 

@@ -138,17 +138,18 @@ final class ConnectionOptionBeans {
     private void authentication(Options.Builder builder, Options configured) {
         String tokenSupplier = config.tokenSupplierName();
         if (tokenSupplier != null) {
-            tokenSupplier(builder, tokenSupplier);
-        } else if (!hasToken(builder) && !hasUserInfo(configured)) {
+            tokenSupplier(builder, configured, tokenSupplier);
+        } else if (builder instanceof TokenTrackingBuilder tracking && !tracking.hasToken() && !hasUserInfo(configured)) {
             single(Argument.of(AuthHandler.class), builder::authHandler);
         }
     }
 
     /**
-     * Registers the named token supplier unless a token is set. User info of a server URL does not prevent it: jnats
-     * sends a token of a URL instead of the supplied one, and the servers without one need the supplier.
+     * Registers the named token supplier unless a token is set. A token in a server URL does not prevent it: jnats
+     * sends that one instead of the supplied one, and the servers without one need the supplier. Next to a user and
+     * password in a server URL jnats would send the supplied token as well, so that combination is rejected.
      */
-    private void tokenSupplier(Options.Builder builder, String name) {
+    private void tokenSupplier(Options.Builder builder, Options configured, String name) {
         if (!(builder instanceof TokenTrackingBuilder tracking)) {
             throw new ConfigurationException("The token-supplier of the NATS connection '" + config.getName()
                 + "' can not be used, because its configuration returns an options builder of its own, which may already "
@@ -156,16 +157,22 @@ final class ConnectionOptionBeans {
                 + "builder of super.toOptionsBuilder()");
         }
         if (!tracking.hasToken()) {
+            if (hasUserAndPassword(configured)) {
+                throw new ConfigurationException("The token-supplier of the NATS connection '" + config.getName()
+                    + "' can not be combined with a user and password in a server URL, because the token would be "
+                    + "sent to that server too");
+            }
             builder.tokenSupplier(beanContext.getBean(tokenSupplierOf(name)));
         }
     }
 
-    private boolean hasToken(Options.Builder builder) {
-        return builder instanceof TokenTrackingBuilder tracking ? tracking.hasToken() : config.hasToken();
-    }
-
     private static boolean hasUserInfo(Options options) {
         return options.getNatsServerUris().stream().anyMatch(uri -> uri.getConnectUserInfo() != null);
+    }
+
+    private static boolean hasUserAndPassword(Options options) {
+        return options.getNatsServerUris().stream()
+            .anyMatch(uri -> uri.getConnectUserInfo() != null && uri.getConnectUserInfo().contains(":"));
     }
 
     /**

@@ -182,6 +182,43 @@ class ConnectionOptionBeansSpec extends AbstractNatsTest {
         context.close()
     }
 
+    void "a configured token supplier is rejected next to a user and password in a server URL"() {
+        given:
+        ApplicationContext context = ApplicationContext.run([
+                "spec.name"                  : "ConnectionOptionBeansSpec.security",
+                "nats.default.addresses"     : ["nats://localhost:4222", "nats://user:pass@localhost:4223"],
+                "nats.default.token-supplier": "nats-token",
+        ], "test")
+
+        when:
+        optionsOf(context, "default")
+
+        then:
+        ConfigurationException e = thrown()
+        e.message.contains("user and password")
+        !e.message.contains("user:pass")
+
+        cleanup:
+        context.close()
+    }
+
+    void "an authentication handler is not registered with an options builder of a replacing configuration"() {
+        given:
+        ApplicationContext context = ApplicationContext.run(["spec.name": "ConnectionOptionBeansSpec.security"], "test")
+        NatsConnectionFactoryConfig config = replacingConfig { new Options.Builder().token("own".toCharArray()) }
+        config.tokenSupplier = null
+
+        when:
+        Options options = optionsOf(context, config)
+
+        then:
+        options.authHandler == null
+        new String(options.tokenChars) == "own"
+
+        cleanup:
+        context.close()
+    }
+
     void "a token that a replacing configuration sets is preferred to a configured token supplier"() {
         given:
         ApplicationContext context = ApplicationContext.run(["spec.name": "ConnectionOptionBeansSpec.security"], "test")

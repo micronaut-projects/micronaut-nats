@@ -364,13 +364,6 @@ public class NatsConnectionFactoryConfig {
     }
 
     /**
-     * @return Whether a token is configured, or was set on the builder
-     */
-    boolean hasToken() {
-        return ((TokenTrackingBuilder) builder).hasToken();
-    }
-
-    /**
      * @return Whether TLS is configured
      */
     boolean hasTls() {
