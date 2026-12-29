@@ -12,4 +12,4 @@ A method can return a `CompletionStage`, such as a `CompletableFuture`. It is wa
 
 To go on with the next message without waiting, return `void`.
 
-NOTE: With `use-dispatcher-with-executor` the messages are handled on the threads of an executor, several at a time. A thread waits for the stage of its own message only.
+NOTE: With `use-dispatcher-with-executor` the messages are handled on the threads of an executor, several at a time, and no thread waits for a stage. A reply is sent, or a JetStream message acknowledged, on the thread that completes the stage.

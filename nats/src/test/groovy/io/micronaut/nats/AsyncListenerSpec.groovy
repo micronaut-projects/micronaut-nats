@@ -23,8 +23,11 @@ import io.micronaut.nats.annotation.Subject
 import io.micronaut.nats.exception.NatsListenerException
 import io.micronaut.nats.exception.NatsListenerExceptionHandler
 import io.micronaut.nats.serdes.NatsMessageSerDes
+import io.micronaut.scheduling.TaskExecutors
 import io.nats.client.Connection
 import io.nats.client.Message
+import io.nats.client.Nats
+import jakarta.inject.Named
 import jakarta.inject.Singleton
 import spock.lang.AutoCleanup
 import spock.lang.Shared
@@ -35,6 +38,7 @@ import java.time.Duration
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.CompletionStage
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.ExecutorService
 
 class AsyncListenerSpec extends AbstractNatsTest {
 
@@ -126,6 +130,21 @@ class AsyncListenerSpec extends AbstractNatsTest {
             assert consumer.errors[0].cause.message == "boom abc"
             assert consumer.errors[0].messageState.isPresent()
         }
+    }
+
+    void "a listener can complete its future on the executor that calls it"() {
+        given: "a reader, a writer and a dispatcher, which leave one thread for the listener"
+        ApplicationContext context = startContext("spec.name": "AsyncListenerSpec-executor",
+                "nats.default.use-dispatcher-with-executor": true,
+                "micronaut.executors.consumer.type": "fixed", "micronaut.executors.consumer.n-threads": 4)
+        Connection connection = Nats.connect("nats://localhost:${natsContainer.getMappedPort(4222)}")
+
+        expect:
+        connection.request("async-executor", bytes("abc"), Duration.ofSeconds(3))?.data == bytes("ABC")
+
+        cleanup:
+        connection?.close()
+        context.close()
     }
 
     /** The type variable is not what the future completes with. */
@@ -242,6 +261,22 @@ class AsyncListenerSpec extends AbstractNatsTest {
         @Override
         void handle(NatsListenerException exception) {
             errors.add(exception)
+        }
+    }
+
+    @Requires(property = "spec.name", value = "AsyncListenerSpec-executor")
+    @NatsListener
+    static class ExecutorConsumer {
+
+        private final ExecutorService executor
+
+        ExecutorConsumer(@Named(TaskExecutors.MESSAGE_CONSUMER) ExecutorService executor) {
+            this.executor = executor
+        }
+
+        @Subject("async-executor")
+        CompletionStage<String> reply(String data) {
+            return CompletableFuture.supplyAsync({ data.toUpperCase() }, executor)
         }
     }
 }

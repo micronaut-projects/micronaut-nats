@@ -18,6 +18,7 @@ package io.micronaut.nats.intercept;
 import io.micronaut.core.annotation.Internal;
 import io.micronaut.core.type.Argument;
 import io.micronaut.core.type.ReturnType;
+import io.nats.client.Connection;
 import org.jspecify.annotations.Nullable;
 
 import java.lang.reflect.ParameterizedType;
@@ -26,6 +27,7 @@ import java.lang.reflect.TypeVariable;
 import java.lang.reflect.WildcardType;
 import java.util.HashMap;
 import java.util.Map;
+import java.util.concurrent.Callable;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionStage;
 import java.util.concurrent.ExecutionException;
@@ -42,6 +44,45 @@ public final class ListenerResults {
     }
 
     /**
+     * Calls a listener and handles its result once it is known. The thread of a dispatcher waits for it. A dispatcher
+     * with an executor calls the listener on a thread of that executor, which the listener may need to complete its
+     * stage, so that thread is not kept: the result is handled on the one that completes the stage.
+     *
+     * @param listener   The call of the listener
+     * @param connection The connection that delivered the message
+     * @param handler    Handles the result
+     * @throws InterruptedException If the consumer was stopped
+     */
+    @SuppressWarnings("java:S1181") // nobody else would report an error once the stage is complete
+    public static void handle(Callable<@Nullable Object> listener, Connection connection, ResultHandler handler) throws InterruptedException {
+        Object returnedValue;
+        try {
+            returnedValue = listener.call();
+        } catch (Exception e) {
+            handler.handle(() -> {
+                throw e;
+            });
+            return;
+        }
+        if (!(returnedValue instanceof CompletionStage<?> stage) || !connection.getOptions().useDispatcherWithExecutor()) {
+            handler.handle(() -> await(returnedValue));
+            return;
+        }
+        stage.whenComplete((value, failure) -> {
+            try {
+                handler.handle(() -> await(failure == null ? CompletableFuture.completedFuture(value) : CompletableFuture.failedFuture(failure)));
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                connection.getOptions().getErrorListener().exceptionOccurred(connection, e);
+            } catch (Exception e) {
+                connection.getOptions().getErrorListener().exceptionOccurred(connection, e);
+            } catch (Error e) {
+                connection.getOptions().getErrorListener().exceptionOccurred(connection, new Exception(e));
+            }
+        });
+    }
+
+    /**
      * Waits for the result of an asynchronous listener on the current thread, the one that delivered the message, so
      * that the next message is delivered, and this one acknowledged, only once the listener is done.
      *
@@ -50,7 +91,7 @@ public final class ListenerResults {
      * @throws Exception The failure of the listener, or a {@link StoppedException} if the consumer was stopped
      */
     @SuppressWarnings("java:S112") // the listener can fail with any exception
-    public static @Nullable Object await(@Nullable Object returnedValue) throws Exception {
+    static @Nullable Object await(@Nullable Object returnedValue) throws Exception {
         if (!(returnedValue instanceof CompletionStage<?> stage)) {
             return returnedValue;
         }
@@ -97,17 +138,31 @@ public final class ListenerResults {
                 return null;
             }
             type = (Class<?>) supertype.getRawType();
-            Type[] arguments = supertype.getActualTypeArguments();
-            Map<String, Argument<?>> declared = new HashMap<>();
-            for (int i = 0; i < arguments.length; i++) {
-                Argument<?> argument = argument(arguments[i], type.getTypeParameters()[i].getName(), variables);
-                if (argument != null) {
-                    declared.put(argument.getName(), argument);
-                }
-            }
-            variables = declared;
+            variables = declaredVariables(supertype, variables);
         }
         return variables.get("T");
+    }
+
+    /**
+     * @param type      A type with type arguments, of its own or of the class that encloses it
+     * @param variables The type variables that they can mention
+     * @return The type variables that the class of the type can mention, without those that are not known
+     */
+    private static Map<String, Argument<?>> declaredVariables(ParameterizedType type, Map<String, Argument<?>> variables) {
+        Map<String, Argument<?>> declared = type.getOwnerType() instanceof ParameterizedType owner
+            ? declaredVariables(owner, variables) : new HashMap<>();
+        TypeVariable<?>[] parameters = ((Class<?>) type.getRawType()).getTypeParameters();
+        Type[] arguments = type.getActualTypeArguments();
+        for (int i = 0; i < arguments.length; i++) {
+            String name = parameters[i].getName();
+            Argument<?> argument = argument(arguments[i], name, variables);
+            if (argument == null) {
+                declared.remove(name);
+            } else {
+                declared.put(name, argument);
+            }
+        }
+        return declared;
     }
 
     /**
@@ -153,6 +208,19 @@ public final class ListenerResults {
             }
         }
         return null;
+    }
+
+    /**
+     * Handles the result of a listener.
+     */
+    @FunctionalInterface
+    public interface ResultHandler {
+
+        /**
+         * @param result Returns the result of the listener, or throws what it failed with
+         * @throws InterruptedException If the consumer was stopped
+         */
+        void handle(Callable<@Nullable Object> result) throws InterruptedException;
     }
 
     /**

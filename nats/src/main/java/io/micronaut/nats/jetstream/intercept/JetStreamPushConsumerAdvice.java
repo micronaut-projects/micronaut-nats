@@ -189,12 +189,17 @@ public class JetStreamPushConsumerAdvice
 
         Dispatcher ds = connection.createDispatcher();
 
-        MessageHandler messageHandler = msg -> {
+        // with an executor, the client would acknowledge a message before the stage of the listener is complete
+        boolean ackOnCompletion = autoAck && connection.getOptions().useDispatcherWithExecutor();
+        boolean ackByClient = autoAck && !ackOnCompletion;
+        boolean ordered = pushConsumer.booleanValue("ordered").orElse(false);
+
+        MessageHandler messageHandler = msg -> ListenerResults.handle(() -> {
+            BoundExecutable boundExecutable = binder.bind(method, binderRegistry, msg);
+            return boundExecutable == null ? null : boundExecutable.invoke(bean);
+        }, connection, result -> {
             try {
-                BoundExecutable boundExecutable = binder.bind(method, binderRegistry, msg);
-                if (boundExecutable != null) {
-                    ListenerResults.await(boundExecutable.invoke(bean));
-                }
+                result.call();
             } catch (ListenerResults.StoppedException e) {
                 handleException(new JetStreamListenerException(e.getMessage(), e, bean, msg));
                 // not swallowed, as the message would be acknowledged: it is delivered again
@@ -203,8 +208,10 @@ public class JetStreamPushConsumerAdvice
                 handleException(new JetStreamListenerException(
                         "An error occurred binding the message to the method", e, bean, msg));
             }
-
-        };
+            if (ackOnCompletion && !ordered) {
+                msg.ack();
+            }
+        });
 
         Set<Subscription> subscriptions = new HashSet<>();
         try {
@@ -217,11 +224,11 @@ public class JetStreamPushConsumerAdvice
                                                                                      .filter(StringUtils::isNotEmpty));
             if (queueOptional.isPresent()) {
                 subscriptions.add(
-                    jetStream.subscribe(subject, queueOptional.get(), ds, messageHandler, autoAck,
+                    jetStream.subscribe(subject, queueOptional.get(), ds, messageHandler, ackByClient,
                         options));
             } else {
                 subscriptions.add(
-                    jetStream.subscribe(subject, ds, messageHandler, autoAck, options));
+                    jetStream.subscribe(subject, ds, messageHandler, ackByClient, options));
             }
 
         } catch (IOException | JetStreamApiException e) {

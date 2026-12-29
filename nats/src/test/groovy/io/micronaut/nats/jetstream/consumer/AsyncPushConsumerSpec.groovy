@@ -70,6 +70,41 @@ class AsyncPushConsumerSpec extends AbstractJetstreamTest {
         context.close()
     }
 
+    void "a message is acknowledged once the future is complete without keeping a thread of the executor"() {
+        given: "a reader, a writer, and the dispatchers of the consumer and of responses, which leave one thread for the listener"
+        ApplicationContext context = startContext("nats.default.use-dispatcher-with-executor": true,
+                "micronaut.executors.consumer.type": "fixed", "micronaut.executors.consumer.n-threads": 5)
+        AsyncConsumer consumer = context.getBean(AsyncConsumer)
+        Connection connection = Nats.connect("nats://localhost:${natsContainer.getMappedPort(4222)}")
+
+        when:
+        connection.jetStream().publish("subject.async", "first".bytes)
+        connection.jetStream().publish("subject.async", "second".bytes)
+
+        then:
+        conditions.eventually {
+            assert consumer.received == ["first", "second"]
+        }
+
+        when: "there is time to acknowledge them"
+        sleep(500)
+
+        then:
+        acknowledged(connection) == 0
+
+        when:
+        consumer.done.complete(null)
+
+        then:
+        conditions.eventually {
+            assert acknowledged(connection) == 2
+        }
+
+        cleanup:
+        connection?.close()
+        context.close()
+    }
+
     void "a future that fails is handled as an exception of the listener"() {
         given:
         ApplicationContext context = startContext()

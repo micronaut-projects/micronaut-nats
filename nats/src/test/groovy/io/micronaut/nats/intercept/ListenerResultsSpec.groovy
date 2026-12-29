@@ -72,12 +72,13 @@ class ListenerResultsSpec extends Specification {
         result?.typeParameters*.type == parameters
 
         where:
-        type       || expected | parameters
-        Text       || String   | []
-        SubText    || String   | []
-        Numbers    || List     | [Number]
-        Untyped    || null     | null
-        ArrayOfAny || null     | null
+        type        || expected | parameters
+        Text        || String   | []
+        SubText     || String   | []
+        Numbers     || List     | [Number]
+        Session.Ack || Void     | []
+        Untyped     || null     | null
+        ArrayOfAny  || null     | null
     }
 
     static interface Text extends CompletionStage<String> {
