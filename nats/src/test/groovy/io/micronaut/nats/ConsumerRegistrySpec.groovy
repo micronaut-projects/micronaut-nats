@@ -18,16 +18,23 @@ package io.micronaut.nats
 import io.micronaut.context.ApplicationContext
 import io.micronaut.context.annotation.Requires
 import io.micronaut.context.exceptions.NoSuchBeanException
+import io.micronaut.inject.qualifiers.Qualifiers
 import io.micronaut.nats.annotation.NatsClient
 import io.micronaut.nats.annotation.NatsListener
 import io.micronaut.nats.annotation.Subject
+import io.micronaut.scheduling.TaskExecutors
+import io.micronaut.scheduling.executor.ExecutorConfiguration
+import io.micronaut.scheduling.executor.ExecutorType
+import io.nats.client.Connection
 import io.nats.client.Consumer
 import io.nats.client.Message
+import io.nats.client.MessageHandler
 import io.nats.client.Subscription
 import spock.util.concurrent.PollingConditions
 
 import java.nio.charset.StandardCharsets
 import java.time.Duration
+import java.util.concurrent.ConcurrentHashMap
 
 class ConsumerRegistrySpec extends AbstractNatsTest {
 
@@ -56,6 +63,31 @@ class ConsumerRegistrySpec extends AbstractNatsTest {
             listener.messages[0] == "abc"
             consumer.deliveredCount == 1
         }
+
+        cleanup:
+        applicationContext.close()
+    }
+
+    void "every dispatcher receives messages with the default consumer executor"() {
+        given:
+        ApplicationContext applicationContext = startContext()
+        Connection connection = applicationContext.getBean(Connection)
+        Set<Integer> received = ConcurrentHashMap.newKeySet()
+        int dispatchers = 20
+
+        when:
+        dispatchers.times { int index ->
+            connection.createDispatcher().subscribe("many.dispatchers", { received.add(index) } as MessageHandler)
+        }
+        connection.publish("many.dispatchers", "abc".bytes)
+
+        then:
+        new PollingConditions(timeout: 5).eventually {
+            received.size() == dispatchers
+        }
+
+        and: "the pool has no limit that depends on the number of processors"
+        applicationContext.getBean(ExecutorConfiguration, Qualifiers.byName(TaskExecutors.MESSAGE_CONSUMER)).type == ExecutorType.CACHED
 
         cleanup:
         applicationContext.close()
