@@ -38,6 +38,7 @@ jetstream:
       title: Consumer
       pushconsumer: Push based
       pullconsumer: Pull based
+      jetstreamconsumer: Listener methods
   keyvalue:
     title: Key/Value Store
     kv_configuration: Configuration

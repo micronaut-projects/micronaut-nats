@@ -41,6 +41,7 @@ import io.micronaut.nats.bind.NatsBinderRegistry;
 import io.micronaut.nats.jetstream.annotation.JetStreamClient;
 import io.micronaut.nats.jetstream.annotation.JetStreamListener;
 import io.micronaut.nats.jetstream.annotation.PushConsumer;
+import io.micronaut.nats.jetstream.intercept.JetStreamConsumerAdvice;
 import io.micronaut.nats.jetstream.intercept.JetStreamIntroductionAdvice;
 import io.micronaut.nats.jetstream.intercept.JetStreamPushConsumerAdvice;
 import io.micronaut.nats.serdes.NatsMessageSerDes;
@@ -65,8 +66,8 @@ import java.util.stream.Stream;
  *     <li>A definition of a listener bean, with {@link NatsListener}, {@link JetStreamListener}, {@link Subject} or
  *     {@link PushConsumer} on the class or on a method, registered or removed, or a listener
  *     class changed in place, restarts the consumers: the changed listener beans are recreated, then the
- *     {@link NatsConsumerAdvice} and the {@link JetStreamPushConsumerAdvice}, which close the dispatcher of every
- *     consumer they started.</li>
+ *     {@link NatsConsumerAdvice}, the {@link JetStreamPushConsumerAdvice} and the {@link JetStreamConsumerAdvice}, which
+ *     close the dispatcher of every consumer they started.</li>
  *     <li>A {@link NatsMessageSerDes}, {@link NatsArgumentBinder}, {@link NatsClient} or {@link JetStreamClient}
  *     definition registered or removed, a class of one of them, of a registry, or of a factory that produces one,
  *     changed in place, or a class change
@@ -133,7 +134,7 @@ final class DevelopmentNatsReloader {
     /**
      * The method processors that start the consumers.
      */
-    private static final List<Class<?>> PROCESSORS = List.of(NatsConsumerAdvice.class, JetStreamPushConsumerAdvice.class);
+    private static final List<Class<?>> PROCESSORS = List.of(NatsConsumerAdvice.class, JetStreamPushConsumerAdvice.class, JetStreamConsumerAdvice.class);
 
     /**
      * The listener beans: a {@link NatsListener}, {@link JetStreamListener}, {@link Subject} or {@link PushConsumer}

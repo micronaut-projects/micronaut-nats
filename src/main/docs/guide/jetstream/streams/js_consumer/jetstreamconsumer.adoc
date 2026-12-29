@@ -1,0 +1,95 @@
+A method of a ann:nats.jetstream.annotation.JetStreamListener[] bean annotated with ann:nats.jetstream.annotation.JetStreamConsumer[] receives the messages of a consumer, which it refers to by name. The consumer itself is defined in the configuration or by a `ConsumerConfiguration` bean, see <<configuration, Consumers>>, or is managed elsewhere. It is always a pull consumer:
+
+[configuration]
+----
+nats:
+  default:
+    jetstream:
+      streams:
+        myevents:
+          subjects:
+            - myevents.>
+          consumers:
+            order-listener:
+              ack-wait: 30s
+----
+
+snippet::io.micronaut.nats.docs.jetstream.OrderListener[tags="imports,clazz", indent=0, project-base="docs-examples/example"]
+
+<1> The class needs to be annotated with ann:nats.jetstream.annotation.JetStreamListener[].
+<2> The name of the consumer. Set `stream` only when the name is declared for more than one stream, or when the consumer is not declared at all, and `connection` for a connection other than the default one.
+
+=== Acknowledgement
+
+Without an api:nats.jetstream.bind.NatsAcknowledgement[] argument, the message is acknowledged when the method returns. A method can also return a `CompletionStage` or a reactive type, such as a `Mono`, or be a Kotlin `suspend` function. It is waited for, the message is acknowledged once the stage or the publisher completed or the function returned its result, and only then is the next message passed to the method. A reactive type is subscribed to, and a publisher that never completes keeps the method from the next message. Other return values are ignored.
+
+Closing the consumers ends the wait. The message then stays unacknowledged, and the exception handler is called.
+
+If the method, its stage or publisher, or the binding of an argument fails, the api:nats.jetstream.exception.JetStreamListenerExceptionHandler[] is called, the listener bean itself if it implements that interface, and the message stays unacknowledged. The server redelivers it according to `backoff` or `ack-wait`. The handler can still `term` or `nak` the message, note that a plain `nak` ignores `backoff` and redelivers immediately.
+
+With a `NatsAcknowledgement` argument, the method is responsible for acknowledging. No acknowledgement is sent for a consumer with the ack policy `none`.
+
+With `use-dispatcher-with-executor` the order is not kept and the next message does not wait: the method handles several messages at a time, also those of an ordered consumer. Where messages are acknowledged automatically, each one is acknowledged after its own method completed successfully. A running method is not interrupted when the grace period of a graceful shutdown is exceeded. Closing the consumers ends the waits for stages, publishers and suspended functions.
+
+=== Startup failures
+
+The application fails to start when:
+
+* the consumer is neither declared nor exists on the server. It is never created by a listener method, as a typo would otherwise create a consumer which reads the whole stream
+* two listener methods use the same consumer
+* the consumer is ordered and the method has an acknowledgement argument
+* the ack policy is `all` and the method has no acknowledgement argument
+* the consumer is a push consumer or has priority groups
+* the `batchSize` is negative, or larger than the `max-batch` of the consumer
+* the `max-expires` of the consumer is shorter than one second
+
+=== Ordered consumers
+
+A method can use a consumer declared with `ordered: true`. It receives the messages of the stream in order, and they are not acknowledged, so a failed message is not delivered again.
+
+=== Batch size and ack wait
+
+The messages are requested in batches and buffered until the method takes them, so the `ack-wait` of a message starts before the method is called. When the method is too slow to process a whole batch within the `ack-wait`, the server delivers buffered messages a second time. Set a smaller `batchSize` for a slow method:
+
+[source,java]
+----
+@JetStreamConsumer(value = "order-listener", batchSize = 10)
+----
+
+The default is the one of the client, `500`, or the `max-batch` of the consumer if that is lower.
+
+=== Programmatic access
+
+To call `fetch`, `iterate` or `next` on a consumer, inject its `ConsumerContext`, see <<pullconsumer, Pull based>>.
+
+The api:nats.jetstream.JetStreamConsumerRegistry[] gives access to the consumers which are declared or used by a listener method: the `MessageConsumer` of a listener method, the `ConsumerContext` of a consumer, and the names of the consumers. A consumer is referred to by its name on the default connection, or by its connection, stream and name:
+
+[source,java]
+----
+registry.pause("order-listener", ZonedDateTime.now().plusMinutes(10));
+registry.resume("order-listener");
+registry.reset("order-listener", 1);
+----
+
+`pause`, `resume` and `reset` act on the server, so they affect every instance of every application which uses the consumer. `reset` with a stream sequence delivers the messages from there on again, without one it delivers the unacknowledged messages again. The server only accepts a sequence for a consumer with the deliver policy `all`, `by_start_sequence` or `by_start_time`, and none before its configured start. `pause` needs server 2.11 and `reset` server 2.14. An ordered consumer only exists while it is consumed, only its `MessageConsumer` is available.
+
+=== Graceful shutdown
+
+By default the consumers are closed at once when the application shuts down. The messages which are buffered and not yet processed stay unacknowledged, and the server redelivers them after the `ack-wait`. To process them first, enable the graceful shutdown of Micronaut:
+
+[configuration]
+----
+micronaut:
+  lifecycle:
+    graceful-shutdown:
+      enabled: true
+      grace-period: 30s
+----
+
+The buffered messages are then processed for at most the `grace-period`, `15s` by default. When that is exceeded, the running method is interrupted and the remaining messages stay unacknowledged. Set a `grace-period` of `0` to close the consumers at once. Code which calls the `GracefulShutdownManager` itself and waits longer than the `grace-period` has to increase it.
+
+The buffered messages of an ordered consumer which are not processed are lost. After a restart they are only read again when the deliver policy of the consumer covers them.
+
+=== Threads
+
+Each listener method holds one thread of the `consumer` executor, see <<consumerThreads, Threads>>.

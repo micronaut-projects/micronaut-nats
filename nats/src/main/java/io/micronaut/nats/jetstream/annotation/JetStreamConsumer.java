@@ -35,7 +35,7 @@ import static java.lang.annotation.RetentionPolicy.RUNTIME;
  * At an injection point of a {@link io.nats.client.ConsumerContext}, or of an
  * {@link io.nats.client.OrderedConsumerContext} for an ordered consumer, it selects the consumer. On a factory method or
  * bean of a {@link io.nats.client.api.ConsumerConfiguration} it declares the consumer, which is then created or updated
- * at startup.
+ * at startup. On a method of a {@link JetStreamListener} bean the messages of the consumer are passed to the method.
  *
  * @author Joachim Grimm
  * @since 5.2.0
@@ -73,5 +73,15 @@ public @interface JetStreamConsumer {
     @NonBinding
     @AliasFor(annotation = NatsConnection.class, member = "connection")
     String connection() default "";
+
+    /**
+     * How many messages a listener method requests from the server at once, and buffers. Without a value the default of
+     * the client is used, limited by the {@code max-batch} of the consumer. Ignored at an injection point and on a
+     * {@link io.nats.client.api.ConsumerConfiguration} bean.
+     *
+     * @return The batch size.
+     */
+    @NonBinding
+    int batchSize() default 0;
 
 }

@@ -17,6 +17,7 @@ import io.micronaut.nats.bind.NatsBinderRegistry
 import io.micronaut.nats.intercept.NatsConsumerAdvice
 import io.micronaut.nats.intercept.NatsIntroductionAdvice
 import io.micronaut.nats.jetstream.annotation.JetStreamClient
+import io.micronaut.nats.jetstream.annotation.JetStreamConsumer
 import io.micronaut.nats.jetstream.annotation.JetStreamListener
 import io.micronaut.nats.jetstream.annotation.PushConsumer
 import io.micronaut.nats.jetstream.intercept.JetStreamIntroductionAdvice
@@ -94,6 +95,7 @@ class NatsReloadSpec extends Specification {
 
         then:
         conditions.eventually { assert listener.received == ['one'] }
+        conditions.eventually { assert listener.consumed == ['one'] }
         conditions.eventually { assert context.getBean(ReloadPushListener).received == ['one'] }
 
         when: 'the application restarts: the new context starts its own consumers'
@@ -128,6 +130,8 @@ class NatsReloadSpec extends Specification {
 
         then: 'messages reach the new listener only, and the push consumer bound its durable again'
         conditions.eventually { assert recreated.received == ['two'] }
+        conditions.eventually { assert recreated.consumed == ['two'] }
+        listener.consumed == ['one']
         conditions.eventually { assert context.getBean(ReloadPushListener).received == ['one', 'two'] }
         listener.received == ['one']
     }
@@ -397,7 +401,8 @@ class NatsReloadSpec extends Specification {
         return ["nats.default.addresses"                                   : ["nats://localhost:${natsContainer.getMappedPort(4222)}".toString()],
                 "spec.name"                                                : 'NatsReloadSpec',
                 ("nats.default.jetstream.streams." + STREAM + ".storage-type"): "Memory",
-                ("nats.default.jetstream.streams." + STREAM + ".subjects")    : ['devreload.js.>']]
+                ("nats.default.jetstream.streams." + STREAM + ".subjects")    : ['devreload.js.>'],
+                ("nats.default.jetstream.streams." + STREAM + ".consumers.devreload-listener.ack-wait"): "30s"]
     }
 
     private void sendBoth(String value) {
@@ -442,13 +447,20 @@ class NatsReloadSpec extends Specification {
     }
 
     @NatsListener
+    @JetStreamListener
     @Requires(property = 'spec.name', value = 'NatsReloadSpec')
     static class ReloadListener {
         final List<String> received = new CopyOnWriteArrayList<>()
+        final List<String> consumed = new CopyOnWriteArrayList<>()
 
         @Subject(SUBJECT)
         void receive(String value) {
             received.add(value)
+        }
+
+        @JetStreamConsumer('devreload-listener')
+        void consume(byte[] value) {
+            consumed.add(new String(value))
         }
     }
 
