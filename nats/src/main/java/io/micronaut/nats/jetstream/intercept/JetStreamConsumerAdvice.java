@@ -38,6 +38,8 @@ import io.micronaut.nats.jetstream.annotation.JetStreamConsumer;
 import io.micronaut.nats.jetstream.annotation.JetStreamListener;
 import io.micronaut.nats.jetstream.exception.JetStreamListenerException;
 import io.micronaut.nats.jetstream.exception.JetStreamListenerExceptionHandler;
+import io.micronaut.nats.observation.NatsObservation;
+import io.micronaut.nats.observation.NatsObservers;
 import io.micronaut.runtime.graceful.GracefulShutdownCapable;
 import io.micronaut.runtime.graceful.GracefulShutdownConfiguration;
 import io.micronaut.scheduling.TaskExecutors;
@@ -69,6 +71,7 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionStage;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.ExecutorService;
+import java.util.stream.Collectors;
 
 /**
  * An {@link ExecutableMethodProcessor} which consumes the JetStream consumers of the methods of
@@ -92,6 +95,7 @@ public class JetStreamConsumerAdvice implements ExecutableMethodProcessor<JetStr
     private final JetStreamListenerExceptionHandler exceptionHandler;
     private final ExecutorService blockingExecutor;
     private final Duration gracePeriod;
+    private final NatsObservers observers;
     private final List<JetStreamConsumerState> consumers = new CopyOnWriteArrayList<>();
 
     /**
@@ -103,6 +107,7 @@ public class JetStreamConsumerAdvice implements ExecutableMethodProcessor<JetStr
      * @param exceptionHandler The exception handler to use if the listener isn't a handler
      * @param blockingExecutor The executor to shut the consumers down with
      * @param gracePeriod      How long a graceful shutdown processes the buffered messages
+     * @param observers        The observers of the messages
      */
     public JetStreamConsumerAdvice(BeanContext beanContext,
                                    ConsumerResolver consumerResolver,
@@ -110,13 +115,15 @@ public class JetStreamConsumerAdvice implements ExecutableMethodProcessor<JetStr
                                    JetStreamListenerExceptionHandler exceptionHandler,
                                    @Named(TaskExecutors.BLOCKING) ExecutorService blockingExecutor,
                                    @Property(name = GracefulShutdownConfiguration.PREFIX + ".grace-period",
-                                       defaultValue = "15s") Duration gracePeriod) {
+                                       defaultValue = "15s") Duration gracePeriod,
+                                   NatsObservers observers) {
         this.beanContext = beanContext;
         this.consumerResolver = consumerResolver;
         this.binderRegistry = binderRegistry;
         this.exceptionHandler = exceptionHandler;
         this.blockingExecutor = blockingExecutor;
         this.gracePeriod = gracePeriod;
+        this.observers = observers;
     }
 
     @Override
@@ -229,6 +236,16 @@ public class JetStreamConsumerAdvice implements ExecutableMethodProcessor<JetStr
         return management(connection, stream, name).resetConsumer(stream, name, sequence);
     }
 
+    /**
+     * @return The consumers of the listener methods which are not ordered
+     */
+    public Set<ConsumerResolver.Reference> durableConsumers() {
+        return listening().stream()
+            .filter(consumer -> consumer.configuration() != null)
+            .map(consumer -> new ConsumerResolver.Reference(consumer.connection(), consumer.stream(), consumer.name()))
+            .collect(Collectors.toSet());
+    }
+
     @Override
     public void onApplicationEvent(ShutdownEvent event) {
         close();
@@ -272,21 +289,27 @@ public class JetStreamConsumerAdvice implements ExecutableMethodProcessor<JetStr
         ConsumerConfiguration configuration = consumer.configuration();
         boolean autoAck = !acknowledges && configuration != null && configuration.getAckPolicy() != AckPolicy.None;
 
+        String listenerName = NatsObservers.listenerName(beanDefinition, method);
         ListenerResults results = new ListenerResults(beanContext.getConversionService());
         JetStreamConsumerState state =
             new JetStreamConsumerState(connection, consumer, connection.createDispatcher(), blockingExecutor, results);
         consumers.add(state);
         try {
             state.start(consumeOptions(batchSize, configuration),
-                message -> handle(method, bean, message, autoAck, results));
+                message -> handle(method, bean, message, autoAck, results, observers.jetStreamListener(
+                    consumer.connection(), consumer.stream(), consumer.name(), listenerName)));
         } catch (IOException | JetStreamApiException e) {
             throw new MessageListenerException(
                 "Could not consume the " + consumer.describe() + " with " + listener + ": " + e.getMessage(), e);
         }
     }
 
-    private <B> void handle(ExecutableMethod<B, ?> method, B bean, Message message, boolean autoAck,
-                            ListenerResults results) {
+    private <B> void handle(ExecutableMethod<B, ?> method,
+                            B bean,
+                            Message message,
+                            boolean autoAck,
+                            ListenerResults results,
+                            NatsObservation observation) {
         try {
             CompletableFuture<Object> suspended = method.isSuspend() ? new CompletableFuture<>() : null;
             DefaultExecutableBinder<Message> binder = suspended == null
@@ -294,12 +317,23 @@ public class JetStreamConsumerAdvice implements ExecutableMethodProcessor<JetStr
             BoundExecutable<B, ?> executable = binder.bind(method, binderRegistry, message);
             results.await(executable.invoke(bean), suspended);
         } catch (Throwable e) {
+            observation.complete(e);
             handleException(new JetStreamListenerException(
                 "An error occurred processing the message", e, bean, message));
             return;
         }
         if (autoAck) {
+            acknowledge(message, observation);
+        }
+        observation.complete(null);
+    }
+
+    private static void acknowledge(Message message, NatsObservation observation) {
+        try {
             message.ack();
+        } catch (RuntimeException | Error e) {
+            observation.complete(e);
+            throw e;
         }
     }
 

@@ -119,6 +119,19 @@ public final class ConsumerResolver {
     }
 
     /**
+     * @return The declared consumers which are not ordered, of every connection
+     */
+    public Set<Reference> declaredDurables() {
+        Set<Reference> durables = new LinkedHashSet<>();
+        for (String connection : declaredConsumers.connections()) {
+            declared(connection).stream()
+                .filter(consumer -> !consumer.isOrdered())
+                .forEach(consumer -> durables.add(new Reference(connection, consumer.stream(), consumer.name())));
+        }
+        return durables;
+    }
+
+    /**
      * @param reference The reference to a consumer
      * @throws IllegalArgumentException If the consumer is ordered, which only exists while it is consumed
      */

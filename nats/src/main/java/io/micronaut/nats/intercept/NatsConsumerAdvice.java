@@ -40,6 +40,8 @@ import io.micronaut.nats.annotation.Subject;
 import io.micronaut.nats.bind.NatsBinderRegistry;
 import io.micronaut.nats.exception.NatsListenerException;
 import io.micronaut.nats.exception.NatsListenerExceptionHandler;
+import io.micronaut.nats.observation.NatsObservation;
+import io.micronaut.nats.observation.NatsObservers;
 import io.micronaut.nats.serdes.NatsMessageSerDes;
 import io.micronaut.nats.serdes.NatsMessageSerDesRegistry;
 import io.micronaut.runtime.ApplicationConfiguration;
@@ -103,6 +105,8 @@ public class NatsConsumerAdvice implements ExecutableMethodProcessor<Subject>, A
 
     private final Duration gracePeriod;
 
+    private final NatsObservers observers;
+
     private final Map<String, List<StaticConsumerState>> consumers = new ConcurrentHashMap<>();
 
     private final List<DispatcherDrain> drains = new CopyOnWriteArrayList<>();
@@ -111,7 +115,7 @@ public class NatsConsumerAdvice implements ExecutableMethodProcessor<Subject>, A
 
     /**
      * Constructor without the settings of a graceful shutdown, which then drains with the common pool and the default
-     * grace period of {@code 15s}.
+     * grace period of {@code 15s}. The messages are not observed, so there are no metrics of them.
      *
      * @param beanContext              The bean context
      * @param binderRegistry           The registry to bind arguments to the method
@@ -120,14 +124,14 @@ public class NatsConsumerAdvice implements ExecutableMethodProcessor<Subject>, A
      * @param applicationConfiguration The application configuration
      * @deprecated Use
      * {@link #NatsConsumerAdvice(BeanContext, NatsBinderRegistry, NatsMessageSerDesRegistry,
-     * NatsListenerExceptionHandler, ApplicationConfiguration, ExecutorService, Duration)}
+     * NatsListenerExceptionHandler, ApplicationConfiguration, ExecutorService, Duration, NatsObservers)}
      */
     @Deprecated(since = "5.2.0")
     public NatsConsumerAdvice(BeanContext beanContext, NatsBinderRegistry binderRegistry,
         NatsMessageSerDesRegistry serDesRegistry, NatsListenerExceptionHandler exceptionHandler,
         ApplicationConfiguration applicationConfiguration) {
         this(beanContext, binderRegistry, serDesRegistry, exceptionHandler, applicationConfiguration,
-            ForkJoinPool.commonPool(), DEFAULT_GRACE_PERIOD);
+            ForkJoinPool.commonPool(), DEFAULT_GRACE_PERIOD, NatsObservers.NONE);
     }
 
     /**
@@ -140,6 +144,7 @@ public class NatsConsumerAdvice implements ExecutableMethodProcessor<Subject>, A
      * @param applicationConfiguration The application configuration
      * @param blockingExecutor         The executor to shut the consumers down with
      * @param gracePeriod              How long a graceful shutdown processes the buffered messages
+     * @param observers                The observers of the messages
      * @since 5.2.0
      */
     @Inject
@@ -148,7 +153,8 @@ public class NatsConsumerAdvice implements ExecutableMethodProcessor<Subject>, A
         ApplicationConfiguration applicationConfiguration,
         @Named(TaskExecutors.BLOCKING) ExecutorService blockingExecutor,
         @Property(name = GracefulShutdownConfiguration.PREFIX + ".grace-period",
-            defaultValue = "15s") Duration gracePeriod) {
+            defaultValue = "15s") Duration gracePeriod,
+        NatsObservers observers) {
         this.beanContext = beanContext;
         this.binderRegistry = binderRegistry;
         this.serDesRegistry = serDesRegistry;
@@ -156,6 +162,7 @@ public class NatsConsumerAdvice implements ExecutableMethodProcessor<Subject>, A
         this.applicationConfiguration = applicationConfiguration;
         this.blockingExecutor = blockingExecutor;
         this.gracePeriod = gracePeriod;
+        this.observers = observers;
     }
 
     @Override
@@ -207,50 +214,63 @@ public class NatsConsumerAdvice implements ExecutableMethodProcessor<Subject>, A
                                                                                         "nats-consumer-"
                                                                                             + clientIdGenerator.incrementAndGet()));
 
+        String listenerName = NatsObservers.listenerName(beanDefinition, method);
+
         MessageHandler messageHandler = msg -> {
-            BoundExecutable boundExecutable = null;
+            NatsObservation observation =
+                observers.listener(connectionName, msg.getSubscription().getSubject(), listenerName);
             CompletableFuture<Object> suspended = method.isSuspend() ? new CompletableFuture<>() : null;
             try {
-                DefaultExecutableBinder<Message> messageBinder = suspended == null
-                    ? binder : ListenerResults.continuationBinder(method, suspended);
-                boundExecutable = messageBinder.bind(method, binderRegistry, msg);
-            } catch (Exception e) {
-                handleException(
-                    new NatsListenerException(
-                        "An error occurred binding the message to the method",
-                        e, bean,
-                        msg));
-            }
-
-            if (boundExecutable != null) {
+                BoundExecutable boundExecutable = null;
                 try {
-                    Object returnedValue = results.await(boundExecutable.invoke(bean), suspended);
-                    if (!isVoid && StringUtils.isNotEmpty(msg.getReplyTo())) {
-                        byte[] converted = null;
-                        if (returnedValue != null) {
-                            Argument<?> replyType = resultType != null ? resultType : Argument.of(returnedValue.getClass());
-                            NatsMessageSerDes<Object> serDes =
-                                serDesRegistry.findSerdes(replyType)
-                                              .map(NatsMessageSerDes.class::cast)
-                                              .orElseThrow(() -> new NatsListenerException(
-                                                  String.format(
-                                                      "Could not find a serializer for the "
-                                                          + "body argument of type [%s]",
-                                                      returnedValue.getClass().getName()), bean,
-                                                  msg));
-                            converted = serDes.serialize(returnedValue);
-                        }
-                        connection.publish(msg.getReplyTo(), converted);
-                    }
-                } catch (NatsListenerException e) {
-                    handleException(e);
+                    DefaultExecutableBinder<Message> messageBinder = suspended == null
+                        ? binder : ListenerResults.continuationBinder(method, suspended);
+                    boundExecutable = messageBinder.bind(method, binderRegistry, msg);
                 } catch (Exception e) {
+                    observation.complete(e);
                     handleException(
                         new NatsListenerException(
-                            "An error occurred processing the message",
+                            "An error occurred binding the message to the method",
                             e, bean,
                             msg));
                 }
+
+                if (boundExecutable != null) {
+                    try {
+                        Object returnedValue = results.await(boundExecutable.invoke(bean), suspended);
+                        if (!isVoid && StringUtils.isNotEmpty(msg.getReplyTo())) {
+                            byte[] converted = null;
+                            if (returnedValue != null) {
+                                Argument<?> replyType = resultType != null ? resultType : Argument.of(returnedValue.getClass());
+                                NatsMessageSerDes<Object> serDes =
+                                    serDesRegistry.findSerdes(replyType)
+                                                  .map(NatsMessageSerDes.class::cast)
+                                                  .orElseThrow(() -> new NatsListenerException(
+                                                      String.format(
+                                                          "Could not find a serializer for the "
+                                                              + "body argument of type [%s]",
+                                                          returnedValue.getClass().getName()), bean,
+                                                      msg));
+                                converted = serDes.serialize(returnedValue);
+                            }
+                            connection.publish(msg.getReplyTo(), converted);
+                        }
+                        observation.complete(null);
+                    } catch (NatsListenerException e) {
+                        observation.complete(e);
+                        handleException(e);
+                    } catch (Exception e) {
+                        observation.complete(e);
+                        handleException(
+                            new NatsListenerException(
+                                "An error occurred processing the message",
+                                e, bean,
+                                msg));
+                    }
+                }
+            } catch (Error e) {
+                observation.complete(e);
+                throw e;
             }
         };
         Set<Subscription> subscriptions = new HashSet<>();

@@ -26,6 +26,7 @@ dependencies {
     testImplementation mn.kotlin.stdlib
     testImplementation mn.kotlinx.coroutines.core
     testImplementation libs.micronaut.rxjava3
+    testImplementation mnMicrometer.micronaut.micrometer.core
     testImplementation mnTest.micronaut.test.spock
 }
 

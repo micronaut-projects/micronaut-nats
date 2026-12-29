@@ -1,6 +1,8 @@
 package io.micronaut.nats.reload
 
 import groovy.transform.PackageScope
+import io.micrometer.core.instrument.MeterRegistry
+import io.micrometer.core.instrument.simple.SimpleMeterRegistry
 import io.micronaut.context.ApplicationContext
 import io.micronaut.context.DefaultBeanContext
 import io.micronaut.context.annotation.Requires
@@ -389,6 +391,36 @@ class NatsReloadSpec extends Specification {
         dispatcher().active
     }
 
+    void "in development mode a recreated connection replaces the meters of the closed one"() {
+        given:
+        devContext(true, [
+            'micronaut.metrics.binders.nats.consumer-info-interval'                        : '200ms',
+            ("nats.default.jetstream.streams." + STREAM + ".consumers.waiting.filter-subject"): 'devreload.js.waiting'])
+        MeterRegistry registry = context.getBean(MeterRegistry)
+        Connection first = context.getBean(Connection)
+
+        when:
+        context.recreate(first)
+        Connection second = context.getBean(Connection)
+        double sent = sentMessages(registry)
+        3.times { second.publish('devreload.metrics', 'one'.bytes) }
+        2.times { second.jetStream().publish('devreload.js.waiting', 'one'.bytes) }
+
+        then:
+        !second.is(first)
+        registry.find('nats.connection.messages').meters().size() == 2
+        registry.find('nats.connection.reconnects').meters().size() == 1
+        sentMessages(registry) >= sent + 3
+        conditions.eventually {
+            assert registry.get('nats.jetstream.consumer.pending').tags('consumer', 'waiting').gauge().value() == 2
+        }
+    }
+
+    private static double sentMessages(MeterRegistry registry) {
+        return registry.get('nats.connection.messages').tags('connection', 'default', 'direction', 'out')
+            .functionCounter().count()
+    }
+
     private void devContext(boolean track, Map<String, Object> extra = [:]) {
         context = ApplicationContext.builder()
             .properties(properties() + ['micronaut.dev.enabled': true] + extra)
@@ -602,6 +634,15 @@ class NatsReloadSpec extends Specification {
         @Subject(FACTORY_SUBJECT)
         void receive(FactoryValue value) {
             received.add(value.text)
+        }
+    }
+
+    @Factory
+    @Requires(property = 'spec.name', value = 'NatsReloadSpec')
+    static class Registries {
+        @Singleton
+        SimpleMeterRegistry simpleMeterRegistry() {
+            return new SimpleMeterRegistry()
         }
     }
 

@@ -1,0 +1,90 @@
+The library records link:https://micrometer.io[Micrometer] metrics when the application has a `MeterRegistry`. Add the link:https://micronaut-projects.github.io/micronaut-micrometer/latest/guide/[Micronaut Micrometer] module and the registry of your choice:
+
+dependency:micronaut-micrometer-core[groupId="io.micronaut.micrometer"]
+
+== Meters
+
+[cols="3,1,2,3"]
+|===
+|Meter |Type |Tags |Measures
+
+|`nats.connection.messages`, `nats.connection.bytes`
+|Counter
+|`connection`, `direction` (`in` or `out`)
+|The messages and bytes which the connection received and sent
+
+|`nats.connection.reconnects`, `nats.connection.dropped`, `nats.connection.pings`, `nats.connection.errors`, `nats.connection.exceptions`
+|Counter
+|`connection`
+|The reconnects, dropped messages, pings, errors and exceptions which the statistics of the connection count
+
+|`nats.connection.pending.messages`, `nats.connection.pending.bytes`
+|Gauge
+|`connection`
+|The messages and bytes which wait to be sent
+
+|`nats.listener.duration`
+|Timer
+|`connection`, `subject`, `listener`, `result`, `exception`
+|The messages of the `@NatsListener` methods
+
+|`nats.producer.duration`
+|Timer
+|`connection`, `client`, `result`, `exception`
+|The publishes of the `@NatsClient` methods, until the message is handed to the connection
+
+|`nats.producer.request.duration`
+|Timer
+|`connection`, `client`, `result`, `exception`
+|The requests of the `@NatsClient` methods, until the reply is deserialized or the request fails
+
+|`nats.jetstream.listener.duration`
+|Timer
+|`connection`, `stream`, `consumer`, `listener`, `result`, `exception`
+|The messages of the `@JetStreamConsumer` and `@PushConsumer` methods
+
+|`nats.jetstream.producer.duration`
+|Timer
+|`connection`, `client`, `result`, `exception`
+|The publishes of the `@JetStreamClient` methods, until the server acknowledges them
+
+|`nats.jetstream.consumer.pending`, `nats.jetstream.consumer.ack.pending`
+|Gauge
+|`connection`, `stream`, `consumer`
+|The messages which are not yet delivered to the consumer, and those which are delivered but not yet acknowledged
+|===
+
+The `subject` tag is the subscribed subject, such as `orders.*`. The `listener` and `client` tags are the simple name of the class and the method, such as `OrderListener.receive`. The `consumer` tag of a `@PushConsumer` without a durable is `none`.
+
+The `result` tag is `success` or `failure`, and the `exception` tag is the simple name of the class of the exception, or `none` on success. A message whose arguments can not be bound is a failure too, and so is a cancelled publish or request, with a `CancellationException`.
+
+The timer of a `@NatsListener`, `@JetStreamConsumer` or `@PushConsumer` method includes a returned `CompletionStage` or publisher, and lasts until a Kotlin `suspend` function has its result. A failure of any of these counts as a failure of the message.
+
+A `@NatsClient` or `@JetStreamClient` call whose body can not be serialized fails before anything is sent, and is not counted. Neither is a request whose request timeout is invalid.
+
+Publishes and requests with the `Connection` or `JetStream` beans are not timed.
+
+== Consumer gauges
+
+The gauges `nats.jetstream.consumer.pending` and `nats.jetstream.consumer.ack.pending` exist for the durable consumers which are declared, or consumed by a `@JetStreamConsumer` method, when the application starts. Ordered consumers and `@PushConsumer` consumers have none.
+
+Their values are requested from the server in the background. They are `NaN` while a value is unknown: before the first request, while the connection is not connected, and when the request fails, for example because the consumer was deleted. Each request goes over the connection of that name which exists at the time, so a connection which is created again takes over. The gauges never open a connection: while there is none, they are `NaN`.
+
+Every instance of an application reports the state of the same consumer on the server, so do not add up the values of the instances.
+
+== Configuration
+
+include::{includedir}configurationProperties/io.micronaut.nats.metrics.NatsMetricsConfigurationProperties.adoc[]
+
+[configuration]
+----
+micronaut:
+  metrics:
+    binders:
+      nats:
+        enabled: true # <1>
+        consumer-info-interval: 30s # <2>
+----
+
+<1> `false` disables all NATS metrics
+<2> How often the consumer gauges are refreshed. `0s` disables only these gauges

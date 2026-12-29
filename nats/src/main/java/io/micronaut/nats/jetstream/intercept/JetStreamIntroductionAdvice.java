@@ -31,6 +31,7 @@ import io.micronaut.nats.intercept.StaticPublisherState;
 import io.micronaut.nats.jetstream.annotation.JetStreamClient;
 import io.micronaut.nats.jetstream.annotation.MessageTtl;
 import io.micronaut.nats.jetstream.reactive.ReactivePublisher;
+import io.micronaut.nats.observation.NatsObservers;
 import io.micronaut.nats.serdes.NatsMessageSerDesRegistry;
 import io.micronaut.scheduling.TaskExecutors;
 import io.nats.client.Message;
@@ -38,6 +39,7 @@ import io.nats.client.PublishOptions;
 import io.nats.client.api.PublishAck;
 import io.nats.client.impl.Headers;
 import io.nats.client.support.NatsJetStreamConstants;
+import jakarta.inject.Inject;
 import jakarta.inject.Named;
 import jakarta.inject.Singleton;
 import org.slf4j.Logger;
@@ -70,6 +72,27 @@ public class JetStreamIntroductionAdvice extends AbstractIntroductionAdvice impl
     private final Map<ExecutableMethod<?, ?>, JetStreamPublisherState> publisherCache =
         new ConcurrentHashMap<>();
 
+    private final NatsObservers observers;
+
+    /**
+     * Constructor without observers, so there are no metrics of the publishes.
+     *
+     * @param beanContext       The bean context
+     * @param conversionService The conversion service
+     * @param serDesRegistry    The serialization/deserialization registry
+     * @param executorService   The executor to execute reactive operations on
+     * @deprecated Use
+     * {@link #JetStreamIntroductionAdvice(BeanContext, ConversionService, NatsMessageSerDesRegistry,
+     * ExecutorService, NatsObservers)}
+     */
+    @Deprecated(since = "5.2.0")
+    public JetStreamIntroductionAdvice(BeanContext beanContext,
+                                       ConversionService conversionService,
+                                       NatsMessageSerDesRegistry serDesRegistry,
+                                       @Named(TaskExecutors.BLOCKING) ExecutorService executorService) {
+        this(beanContext, conversionService, serDesRegistry, executorService, NatsObservers.NONE);
+    }
+
     /**
      * Default constructor.
      *
@@ -77,12 +100,17 @@ public class JetStreamIntroductionAdvice extends AbstractIntroductionAdvice impl
      * @param conversionService The conversion service
      * @param serDesRegistry    The serialization/deserialization registry
      * @param executorService   The executor to execute reactive operations on
+     * @param observers         The observers of the publishes
+     * @since 5.2.0
      */
+    @Inject
     public JetStreamIntroductionAdvice(BeanContext beanContext,
                                        ConversionService conversionService,
                                        NatsMessageSerDesRegistry serDesRegistry,
-                                       @Named(TaskExecutors.BLOCKING) ExecutorService executorService) {
+                                       @Named(TaskExecutors.BLOCKING) ExecutorService executorService,
+                                       NatsObservers observers) {
         super(beanContext, executorService, conversionService, serDesRegistry);
+        this.observers = observers;
     }
 
     @Override
@@ -151,6 +179,10 @@ public class JetStreamIntroductionAdvice extends AbstractIntroductionAdvice impl
                 } else {
                     reactive = Mono.from(reactivePublisher.publish(message));
                 }
+
+                String client = context.getDeclaringType().getSimpleName() + "." + context.getMethodName();
+                reactive = NatsObservers.observed(reactive,
+                    () -> observers.jetStreamPublish(publisherState.getConnection(), client));
 
                 reactive = reactive.onErrorMap(throwable -> new NatsClientException(
                     String.format(
