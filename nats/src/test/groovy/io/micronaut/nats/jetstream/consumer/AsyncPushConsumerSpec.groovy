@@ -25,8 +25,13 @@ import io.micronaut.nats.jetstream.exception.JetStreamListenerException
 import io.micronaut.nats.jetstream.exception.JetStreamListenerExceptionHandler
 import io.nats.client.Connection
 import io.nats.client.Nats
+import io.nats.client.api.AckPolicy
+import io.nats.client.api.ConsumerConfiguration
+import io.nats.client.api.StorageType
+import io.nats.client.api.StreamConfiguration
 import spock.util.concurrent.PollingConditions
 
+import java.time.Duration
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.CompletionStage
 import java.util.concurrent.CopyOnWriteArrayList
@@ -103,6 +108,39 @@ class AsyncPushConsumerSpec extends AbstractJetstreamTest {
         cleanup:
         connection?.close()
         context.close()
+    }
+
+    void "a message of an existing consumer that expects no acknowledgement is not acknowledged"() {
+        given:
+        Connection connection = Nats.connect("nats://localhost:${natsContainer.getMappedPort(4222)}")
+        connection.jetStreamManagement().addStream(StreamConfiguration.builder()
+                .name("widgets").subjects("subject.>").storageType(StorageType.Memory).build())
+        connection.jetStreamManagement().addOrUpdateConsumer("widgets", ConsumerConfiguration.builder()
+                .durable("async-consumer").deliverSubject("async-deliver").filterSubject("subject.async").ackPolicy(AckPolicy.None).build())
+        List<String> acknowledgements = new CopyOnWriteArrayList<>()
+        connection.createDispatcher { acknowledgements.add(it.subject) }.subscribe('$JS.ACK.>')
+        connection.flush(Duration.ofSeconds(2))
+        ApplicationContext context = startContext("nats.default.use-dispatcher-with-executor": true)
+        AsyncConsumer consumer = context.getBean(AsyncConsumer)
+        consumer.done.complete(null)
+
+        when:
+        connection.jetStream().publish("subject.async", "first".bytes)
+
+        then:
+        conditions.eventually {
+            assert consumer.received == ["first"]
+        }
+
+        when: "there is time to acknowledge it"
+        sleep(500)
+
+        then:
+        acknowledgements.empty
+
+        cleanup:
+        context?.close()
+        connection?.close()
     }
 
     void "a future that fails is handled as an exception of the listener"() {

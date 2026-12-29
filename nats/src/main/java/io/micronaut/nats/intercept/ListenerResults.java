@@ -97,7 +97,7 @@ public final class ListenerResults {
         }
         try {
             return stage.toCompletableFuture().get();
-        } catch (InterruptedException e) {
+        } catch (InterruptedException _) {
             throw new StoppedException();
         } catch (ExecutionException e) {
             Throwable cause = e.getCause();

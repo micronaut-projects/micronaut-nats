@@ -24,6 +24,7 @@ import io.nats.client.Connection;
 import io.nats.client.Dispatcher;
 import io.nats.client.JetStream;
 import io.nats.client.JetStreamApiException;
+import io.nats.client.JetStreamManagement;
 import io.nats.client.JetStreamSubscription;
 import io.nats.client.Message;
 import io.nats.client.MessageHandler;
@@ -185,37 +186,17 @@ public class JetStreamPushConsumerAdvice
         Connection connection =
             beanContext.getBean(Connection.class, Qualifiers.byName(connectionName));
 
-        DefaultExecutableBinder<Message> binder = new DefaultExecutableBinder<>();
-
         Dispatcher ds = connection.createDispatcher();
 
         // with an executor, the client would acknowledge a message before the stage of the listener is complete
         boolean ackOnCompletion = autoAck && connection.getOptions().useDispatcherWithExecutor();
         boolean ackByClient = autoAck && !ackOnCompletion;
-        boolean ordered = pushConsumer.booleanValue("ordered").orElse(false);
-
-        MessageHandler messageHandler = msg -> ListenerResults.handle(() -> {
-            BoundExecutable boundExecutable = binder.bind(method, binderRegistry, msg);
-            return boundExecutable == null ? null : boundExecutable.invoke(bean);
-        }, connection, result -> {
-            try {
-                result.call();
-            } catch (ListenerResults.StoppedException e) {
-                handleException(new JetStreamListenerException(e.getMessage(), e, bean, msg));
-                // not swallowed, as the message would be acknowledged: it is delivered again
-                throw e;
-            } catch (Exception e) {
-                handleException(new JetStreamListenerException(
-                        "An error occurred binding the message to the method", e, bean, msg));
-            }
-            if (ackOnCompletion && !ordered) {
-                msg.ack();
-            }
-        });
 
         Set<Subscription> subscriptions = new HashSet<>();
         try {
             PushSubscribeOptions options = buildConsumerConfiguration(streamName, pushConsumer);
+            MessageHandler messageHandler = messageHandler(method, bean, connection,
+                ackOnCompletion && expectsAcknowledgement(connectionName, streamName, options));
 
             Optional<String> queueOptional = pushConsumer.stringValue("queue")
                                                          .filter(StringUtils::isNotEmpty)
@@ -238,6 +219,55 @@ public class JetStreamPushConsumerAdvice
 
         consumers.computeIfAbsent(clientId, k -> new CopyOnWriteArrayList<>())
                  .add(new StaticConsumerState(clientId, subscriptions, ds, connection));
+    }
+
+    private MessageHandler messageHandler(ExecutableMethod<?, ?> method, Object bean, Connection connection,
+        boolean ackOnCompletion) {
+        DefaultExecutableBinder<Message> binder = new DefaultExecutableBinder<>();
+        return msg -> ListenerResults.handle(() -> {
+            BoundExecutable boundExecutable = binder.bind(method, binderRegistry, msg);
+            return boundExecutable == null ? null : boundExecutable.invoke(bean);
+        }, connection, result -> {
+            try {
+                result.call();
+            } catch (ListenerResults.StoppedException e) {
+                handleException(new JetStreamListenerException(e.getMessage(), e, bean, msg));
+                // not swallowed, as the message would be acknowledged: it is delivered again
+                throw e;
+            } catch (Exception e) {
+                handleException(new JetStreamListenerException(
+                        "An error occurred binding the message to the method", e, bean, msg));
+            }
+            if (ackOnCompletion) {
+                msg.ack();
+            }
+        });
+    }
+
+    /**
+     * Tells what the client checks before it acknowledges a message automatically. A durable consumer that exists
+     * already keeps its policy if the annotation has none.
+     */
+    private boolean expectsAcknowledgement(String connectionName, String streamName, PushSubscribeOptions options)
+        throws IOException, JetStreamApiException {
+        if (options.isOrdered()) {
+            return false;
+        }
+        String durable = options.getDurable();
+        if (durable == null) {
+            return true;
+        }
+        try {
+            return beanContext.getBean(JetStreamManagement.class, Qualifiers.byName(connectionName))
+                              .getConsumerInfo(streamName, durable)
+                              .getConsumerConfiguration()
+                              .getAckPolicy() != AckPolicy.None;
+        } catch (JetStreamApiException e) {
+            if (e.getErrorCode() == 404) {
+                return true;
+            }
+            throw e;
+        }
     }
 
     private boolean determineAckMode(ExecutableMethod<?, ?> method, Optional<AckPolicy> ackPolicy) {
