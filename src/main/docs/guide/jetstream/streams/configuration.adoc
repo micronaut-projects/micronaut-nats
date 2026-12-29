@@ -176,6 +176,8 @@ The policies are set with the values of the server, such as `last_per_subject` f
 * Quote the values of `start-time` and `pause-until` in YAML, such as `"2027-01-01T00:00:00Z"`.
 * The keys of `metadata` are changed to kebab case, so `ownerName` becomes `owner-name`.
 * Environment variables can override the settings of a declared consumer, such as `NATS_DEFAULT_JETSTREAM_STREAMS_ORDERS_CONSUMERS_ORDER_PROCESSOR_ACK_WAIT`. To declare a consumer by environment variables alone, the keys of its stream and of the consumer have to be single words, as the name of a variable does not tell where a key ends. For a stream whose key has several words, such as `my-stream`, a variable also declares a stream named after the first word, so override settings of its consumers with a placeholder instead, such as `ack-wait: ${ORDER_ACK_WAIT:30s}`.
+* A variable that is a setting of two declared consumers fails the startup: with the consumers `order` and `order-metadata`, `..._CONSUMERS_ORDER_METADATA_ACK_WAIT` is the `ack-wait` of one and metadata of the other. Set the value in a configuration file instead.
+* The limits `max-deliver`, `max-ack-pending`, `max-pull-waiting`, `max-batch` and `max-bytes` fail the startup when they are lower than `-1`. With `-1` the server applies its default, which for `max-deliver` is unlimited. A `max-deliver` of `0` fails the startup too.
 * A variable for a list setting takes a comma separated value, indexed variables fail the startup. No setting of a consumer whose key ends in `-backoff`, `-filter-subjects` or `-priority-groups` can be overridden by a variable, use a placeholder.
 * Switches such as `headers-only` and `create-or-update` only accept boolean values such as `true` and `false`, any other value fails the startup.
 

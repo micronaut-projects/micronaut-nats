@@ -80,6 +80,7 @@ final class DeclaredConsumers {
      */
     NatsConnectionFactoryConfig jetStreamConfiguration(String connection) {
         consumerEntries.requireNoIndexedLists(connection);
+        consumerEntries.requireNoAmbiguousVariables(connection);
         return beanContext.findBean(NatsConnectionFactoryConfig.class, Qualifiers.byName(connection))
             .filter(config -> config.getJetstream() != null)
             .orElseThrow(() -> new ConfigurationException("A consumer refers to the NATS connection '" + connection
@@ -88,12 +89,15 @@ final class DeclaredConsumers {
     }
 
     /**
+     * Binds the configuration of every connection with declared consumers first, so that a value which can not be
+     * bound, or an environment variable which is rejected, leaves the consumers of all connections untouched.
+     *
      * @param config The configuration of a connection
      * @return The consumers declared for the connection
      */
     List<DeclaredConsumer> of(NatsConnectionFactoryConfig config) {
         String connection = config.getName();
-        consumerEntries.requireNoIndexedLists(connection);
+        connections().forEach(this::jetStreamConfiguration);
         Map<String, DeclaredConsumer> consumers = new LinkedHashMap<>();
         for (StreamConfiguration stream : Objects.requireNonNull(config.getJetstream()).getStreams()) {
             for (StreamConfiguration.ConsumerConfiguration consumer : consumerEntries.declared(connection, stream)) {

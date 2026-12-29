@@ -16,6 +16,7 @@
 package io.micronaut.nats.jetstream;
 
 import io.micronaut.context.env.Environment;
+import io.micronaut.context.env.PropertySource;
 import io.micronaut.context.exceptions.ConfigurationException;
 import io.micronaut.core.annotation.Internal;
 import io.micronaut.core.naming.conventions.StringConvention;
@@ -28,6 +29,8 @@ import java.util.List;
 import java.util.Locale;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
+import java.util.stream.Stream;
+import java.util.stream.StreamSupport;
 
 /**
  * Tells the consumer entries of a stream which the user declared from those which only come from environment variables.
@@ -97,6 +100,58 @@ final class ConsumerEntries {
                 requireNoIndexedList(connection, stream, consumer, consumers + "." + consumer);
             }
         }
+    }
+
+    /**
+     * The variable {@code ..._CONSUMERS_ORDER_METADATA_ACK_WAIT} sets the {@code ack-wait} of the consumer
+     * {@code order-metadata}, and also the metadata {@code ack-wait} of the consumer {@code order}. Looks at the
+     * properties only, to be called before the configuration of the connection is created.
+     *
+     * @param connection The name of the connection
+     * @throws ConfigurationException if an environment variable is a setting of several declared consumers
+     */
+    void requireNoAmbiguousVariables(String connection) {
+        String streams = NatsConnectionFactoryConfig.PREFIX + "." + connection + ".jetstream.streams";
+        for (String stream : environment.getPropertyEntries(streams)) {
+            String consumers = streams + "." + stream + ".consumers";
+            List<String> keys = environment.getPropertyEntries(consumers).stream().sorted().toList();
+            environmentVariables().forEach(variable ->
+                requireOneConsumer(connection, stream, consumers + ".", keys, variable));
+        }
+    }
+
+    private Stream<String> environmentVariables() {
+        return environment.getPropertySources().stream()
+            .filter(source -> source.getConvention() == PropertySource.PropertyConvention.ENVIRONMENT_VARIABLE)
+            .flatMap(source -> StreamSupport.stream(source.spliterator(), false));
+    }
+
+    private void requireOneConsumer(String connection, String stream, String consumers, List<String> keys, String variable) {
+        List<String> targets = keys.stream()
+            .filter(key -> isSettingVariable(variable, consumers + key))
+            .toList();
+        if (targets.size() < 2) {
+            return;
+        }
+        List<String> declared = targets.stream()
+            .filter(key -> isDeclared(connection, stream, consumers, key, keys))
+            .toList();
+        if (declared.size() > 1) {
+            throw new ConfigurationException("The environment variable " + variable
+                + " is ambiguous, it is a setting of the consumers '" + String.join("' and '", declared)
+                + "' of stream '" + stream + "' on connection '" + connection
+                + "'. Remove it, and set the value in a configuration file instead");
+        }
+    }
+
+    private static boolean isSettingVariable(String variable, String entry) {
+        String prefix = environmentVariable(entry) + "_";
+        String name = variable.toUpperCase(Locale.ENGLISH);
+        if (!name.startsWith(prefix)) {
+            return false;
+        }
+        String setting = name.substring(prefix.length()).toLowerCase(Locale.ENGLISH).replace('_', '-');
+        return SETTINGS.contains(setting) || setting.startsWith("metadata-");
     }
 
     private void requireNoIndexedList(String connection, String stream, String consumer, String entry) {

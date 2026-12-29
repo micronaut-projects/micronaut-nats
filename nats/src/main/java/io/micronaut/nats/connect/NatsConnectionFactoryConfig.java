@@ -1033,11 +1033,26 @@ public class NatsConnectionFactoryConfig {
                 }
 
                 /**
+                 * The builder takes a value that is too low for a limit that is not set.
+                 */
+                private Long requireLimit(Long limit, String setting) {
+                    if (limit != null && limit < -1) {
+                        throw new ConfigurationException("The " + setting + " of the consumer '" + key
+                            + "' must be -1 or greater, but is " + limit);
+                    }
+                    return limit;
+                }
+
+                /**
                  * @param maxDeliver how often a message is delivered at most
                  * @since 5.2.0
                  */
                 public void setMaxDeliver(Long maxDeliver) {
-                    builder.maxDeliver(maxDeliver);
+                    if (maxDeliver != null && maxDeliver == 0) {
+                        throw new ConfigurationException("The max-deliver of the consumer '" + key
+                            + "' must not be 0, use -1 for unlimited deliveries");
+                    }
+                    builder.maxDeliver(requireLimit(maxDeliver, "max-deliver"));
                 }
 
                 /**
@@ -1045,7 +1060,7 @@ public class NatsConnectionFactoryConfig {
                  * @since 5.2.0
                  */
                 public void setMaxAckPending(Long maxAckPending) {
-                    builder.maxAckPending(maxAckPending);
+                    builder.maxAckPending(requireLimit(maxAckPending, "max-ack-pending"));
                 }
 
                 /**
@@ -1061,7 +1076,7 @@ public class NatsConnectionFactoryConfig {
                  * @since 5.2.0
                  */
                 public void setMaxPullWaiting(Long maxPullWaiting) {
-                    builder.maxPullWaiting(maxPullWaiting);
+                    builder.maxPullWaiting(requireLimit(maxPullWaiting, "max-pull-waiting"));
                 }
 
                 /**
@@ -1069,7 +1084,7 @@ public class NatsConnectionFactoryConfig {
                  * @since 5.2.0
                  */
                 public void setMaxBatch(Long maxBatch) {
-                    builder.maxBatch(maxBatch);
+                    builder.maxBatch(requireLimit(maxBatch, "max-batch"));
                 }
 
                 /**
@@ -1077,7 +1092,7 @@ public class NatsConnectionFactoryConfig {
                  * @since 5.2.0
                  */
                 public void setMaxBytes(Long maxBytes) {
-                    builder.maxBytes(maxBytes);
+                    builder.maxBytes(requireLimit(maxBytes, "max-bytes"));
                 }
 
                 /**

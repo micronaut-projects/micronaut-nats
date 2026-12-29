@@ -267,6 +267,11 @@ class ConsumerConfigurationSpec extends AbstractJetstreamTest {
         where:
         problem                     | declared                                                                                                                  | variables                                                                    | bean                 || expected
         "a limit is not a number"   | ["external.consumers.limited.max-deliver": "abc"]                                                                         | [:]                                                                          | "none"               || "Failed to inject value for parameter [maxDeliver]"
+        "a limit is too low"        | ["external.consumers.valid.max-deliver": "-1", "external.consumers.limited.max-deliver": "-10"]                           | [:]                                                                          | "none"               || "The max-deliver of the consumer 'limited' must be -1 or greater, but is -10"
+        "max-bytes is too low"      | ["external.consumers.limited.max-bytes": "-2"]                                                                            | [:]                                                                          | "none"               || "The max-bytes of the consumer 'limited' must be -1 or greater, but is -2"
+        "max-deliver is zero"        | ["external.consumers.limited.max-deliver": "0"]                                                                          | [:]                                                                          | "none"               || "The max-deliver of the consumer 'limited' must not be 0"
+        "a variable fits a durable" | ["external.consumers.order.max-deliver": "5", "external.consumers.order-metadata.ack-wait": "10s"]                        | [NATS_DEFAULT_JETSTREAM_STREAMS_EXTERNAL_CONSUMERS_ORDER_METADATA_ACK_WAIT: "20s"] | "none"               || "The environment variable NATS_DEFAULT_JETSTREAM_STREAMS_EXTERNAL_CONSUMERS_ORDER_METADATA_ACK_WAIT is ambiguous, it is a setting of the consumers 'order' and 'order-metadata'"
+        "a variable fits an ordered" | ["external.consumers.order.ordered": "true", "external.consumers.order-metadata.ack-wait": "10s"]                         | [NATS_DEFAULT_JETSTREAM_STREAMS_EXTERNAL_CONSUMERS_ORDER_METADATA_ACK_WAIT: "20s"] | "none"               || "The environment variable NATS_DEFAULT_JETSTREAM_STREAMS_EXTERNAL_CONSUMERS_ORDER_METADATA_ACK_WAIT is ambiguous, it is a setting of the consumers 'order' and 'order-metadata'"
         "a consumer name is blank"  | ["external.consumers.limited.name": "   "]                                                                                | [:]                                                                          | "none"               || "The name of the consumer 'limited' must not be blank"
         "a switch is not a boolean" | ["external.consumers.limited.ordered": "typo"]                                                                            | [:]                                                                          | "none"               || "The value 'typo' of nats.default.jetstream.streams.external.consumers.limited.ordered is not a boolean"
         "ordered with acks"         | ["external.consumers.limited.ordered": "true", "external.consumers.limited.ack-policy": "explicit", "external.consumers.limited.ack-wait": "1s"] | [:]                                                | "none"               || "The ordered consumer 'limited' of stream 'external' on connection 'default' can not be combined with: ack-policy, ack-wait"
@@ -389,6 +394,57 @@ class ConsumerConfigurationSpec extends AbstractJetstreamTest {
             it.contains("The list setting 'filter-subjects' of the consumer 'reader'")
                     && it.contains("NATS_DEFAULT_JETSTREAM_STREAMS_EXTERNAL_CONSUMERS_READER_FILTER_SUBJECTS to a comma separated value")
         }
+        jsm.getConsumerNames("external") == []
+
+        where:
+        jetStreamFirst << ["false", "true"]
+    }
+
+    void "a metadata variable applies to its consumer only"() {
+        given:
+        JetStreamManagement jsm = nats.jetStreamManagement()
+        createExternalStream(jsm)
+        PropertySource file = PropertySource.of("file", [
+                "nats.default.addresses"                                  : "nats://localhost:${natsContainer.getMappedPort(4222)}".toString(),
+                "nats.default.jetstream.streams.external.create-or-update": "false",
+        ] + declared.collectEntries { key, value -> [("nats.default.jetstream.streams.external.consumers." + key).toString(), value] })
+        PropertySource variables = PropertySource.of(
+                "variables",
+                [NATS_DEFAULT_JETSTREAM_STREAMS_EXTERNAL_CONSUMERS_ORDER_METADATA_TEAM: "a"],
+                PropertySource.PropertyConvention.ENVIRONMENT_VARIABLE)
+
+        when:
+        ApplicationContext applicationContext = ApplicationContext.builder().propertySources(file, variables).start()
+
+        then:
+        jsm.getConsumerNames("external").toSorted() == names
+        jsm.getConsumerInfo("external", "order").consumerConfiguration.metadata.team == "a"
+
+        cleanup:
+        applicationContext?.close()
+
+        where:
+        declared                                                                                               || names
+        ["order.max-deliver": "5"]                                                                             || ["order"]
+        ["order.max-deliver": "5", "order.metadata.ack-wait": "none", "order-metadata.ack-wait": "10s"]        || ["order", "order-metadata"]
+    }
+
+    void "a limit that is too low on one connection leaves the consumers of all uncreated, JetStream created first: #jetStreamFirst"() {
+        given:
+        JetStreamManagement jsm = nats.jetStreamManagement()
+        createExternalStream(jsm)
+        Map<String, Object> configuration = ["spec.name": "ConsumerConfigurationSpec", "jetstream-first": jetStreamFirst]
+        [default: "5", second: "-10"].each { connection, maxDeliver ->
+            configuration["nats.${connection}.addresses".toString()] = "nats://localhost:${natsContainer.getMappedPort(4222)}".toString()
+            configuration["nats.${connection}.jetstream.streams.external.create-or-update".toString()] = "false"
+            configuration["nats.${connection}.jetstream.streams.external.consumers.${connection}.max-deliver".toString()] = maxDeliver
+        }
+
+        when:
+        ApplicationContext.run(configuration)
+
+        then:
+        thrown(Exception)
         jsm.getConsumerNames("external") == []
 
         where:
