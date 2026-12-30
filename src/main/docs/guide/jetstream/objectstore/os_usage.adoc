@@ -5,3 +5,6 @@ To use it, just inject your Object Store as follows:
 snippet::io.micronaut.nats.docs.jetstream.os.ObjectStoreHolder[tags="imports,clazz", indent=0, project-base="docs-examples/example"]
 
 <1> Simply inject the object store via the ann:nats.jetstream.annotation.ObjectStore[] annotation.
+
+[.lang-typescript]
+NOTE: The object store waits for the server and must not hold up an event loop. Call it from a method that Micronaut runs on an executor, such as a route annotated with `@ExecuteOn(TaskExecutors.BLOCKING)`.
