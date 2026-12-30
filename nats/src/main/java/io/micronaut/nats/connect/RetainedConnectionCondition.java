@@ -35,7 +35,8 @@ import java.util.List;
  * {@code nats} changes. A {@link BeanCreatedEventListener} or {@link BeanInitializedEventListener} of that bean, or of
  * any type it is assignable to, {@code Object} and interfaces included, may give its options builder objects of the
  * application, such as a connection or error listener, which the connection would keep across the restart, with the classes of the stopped
- * generation; a bean or factory method that replaces the configuration may do the same. The connections are then
+ * generation; a bean or factory method that replaces the configuration may do the same, and a listener, handler or
+ * factory defined as a bean is registered with the connection, as {@link ConnectionOptionBeans} tells. The connections are then
  * built as outside development mode, and not retained.
  *
  * @author graemerocher
@@ -75,7 +76,10 @@ public final class RetainedConnectionCondition implements Condition {
             }
         }
         String listener = listenerOf(beanContext, BeanCreatedEventListener.class);
-        return listener != null ? listener : listenerOf(beanContext, BeanInitializedEventListener.class);
+        if (listener == null) {
+            listener = listenerOf(beanContext, BeanInitializedEventListener.class);
+        }
+        return listener != null ? listener : ConnectionOptionBeans.firstOf(beanContext);
     }
 
     /**

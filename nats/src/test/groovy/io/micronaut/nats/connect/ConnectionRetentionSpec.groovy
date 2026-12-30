@@ -24,13 +24,16 @@ import io.micronaut.context.event.BeanCreatedEventListener
 import io.micronaut.context.event.BeanInitializedEventListener
 import io.micronaut.context.event.BeanInitializingEvent
 import io.micronaut.context.event.ApplicationEventPublisher
+import io.micronaut.core.annotation.Indexed
 import io.micronaut.core.value.PropertyResolver
 import io.micronaut.inject.BeanDefinition
 import io.micronaut.inject.qualifiers.Qualifiers
 import io.micronaut.scheduling.TaskExecutors
 import io.nats.client.Connection
+import io.nats.client.ErrorListener
 import io.nats.client.JetStream
 import io.nats.client.JetStreamManagement
+import jakarta.inject.Named
 import jakarta.inject.Singleton
 import spock.lang.Specification
 
@@ -87,18 +90,21 @@ class ConnectionRetentionSpec extends Specification {
         context.close()
 
         where:
-        customiser << ['config', 'object', 'raw', 'initialized']
+        customiser << ['config', 'object', 'raw', 'initialized', 'bean']
     }
 
-    void "a listener of another type does not keep the connection from being retained"() {
+    void "a listener of another type or connection does not keep the connection from being retained"() {
         given:
-        ApplicationContext context = devContext(['spec.customiser': 'other'])
+        ApplicationContext context = devContext(['spec.customiser': customiser])
 
         expect:
         retained(context)
 
         cleanup:
         context.close()
+
+        where:
+        customiser << ['other', 'unconfigured', 'indexed']
     }
 
     void "outside development mode the connection is built without retention"() {
@@ -158,6 +164,23 @@ class ConnectionRetentionSpec extends Specification {
         NatsConnectionFactoryConfig onInitialized(BeanInitializingEvent<NatsConnectionFactoryConfig> event) {
             return event.bean
         }
+    }
+
+    @Singleton
+    @Requires(property = 'spec.customiser', value = 'bean')
+    static class RegisteredErrorListener implements ErrorListener {
+    }
+
+    @Singleton
+    @Named('unconfigured')
+    @Requires(property = 'spec.customiser', value = 'unconfigured')
+    static class ListenerOfAnotherConnection implements ErrorListener {
+    }
+
+    @Singleton
+    @Indexed(ErrorListener)
+    @Requires(property = 'spec.customiser', value = 'indexed')
+    static class IndexedOnly {
     }
 
     @Singleton
