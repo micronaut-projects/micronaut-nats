@@ -361,6 +361,17 @@ interface ProductClient {
 }</code></pre>
 </div>
 </div>
+<div class="listingblock multi-language-sample">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-scala hljs" data-lang="scala">import io.micronaut.nats.annotation.{NatsClient, Subject}
+
+@NatsClient // <b class="conum">(1)</b>
+trait ProductClient:
+
+  @Subject("product") // <b class="conum">(2)</b>
+  def send(data: Array[Byte]): Unit // <b class="conum">(3)</b></code></pre>
+</div>
+</div>
 <div class="colist arabic">
 <table>
 <tr>
@@ -398,6 +409,11 @@ interface ProductClient {
 <div class="listingblock multi-language-sample">
 <div class="content">
 <pre class="highlightjs highlight"><code class="language-groovy hljs" data-lang="groovy">productClient.send("quickstart".bytes)</code></pre>
+</div>
+</div>
+<div class="listingblock multi-language-sample">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-scala hljs" data-lang="scala">productClient.send("quickstart".getBytes)</code></pre>
 </div>
 </div>
 </div>
@@ -480,6 +496,23 @@ class ProductListener {
         messageLengths &lt;&lt; new String(data)
     }
 }</code></pre>
+</div>
+</div>
+<div class="listingblock multi-language-sample">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-scala hljs" data-lang="scala">import io.micronaut.nats.annotation.{NatsListener, Subject}
+
+import java.util.concurrent.CopyOnWriteArrayList
+
+@NatsListener // <b class="conum">(1)</b>
+class ProductListener:
+
+  val messages = CopyOnWriteArrayList[String]()
+
+  @Subject("product") // <b class="conum">(2)</b>
+  def receive(data: Array[Byte]): Unit = // <b class="conum">(3)</b>
+    messages.add(String(data))
+    println(s"Scala received ${data.length} bytes from Nats")</code></pre>
 </div>
 </div>
 <div class="colist arabic">
@@ -1602,6 +1635,19 @@ interface ProductClient {
 }</code></pre>
 </div>
 </div>
+<div class="listingblock multi-language-sample">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-scala hljs" data-lang="scala">import io.micronaut.nats.annotation.{NatsClient, Subject}
+
+@NatsClient
+trait ProductClient:
+
+  @Subject("product") // <b class="conum">(1)</b>
+  def send(data: Array[Byte]): Unit
+
+  def send(@Subject subject: String, data: Array[Byte]): Unit // <b class="conum">(2)</b></code></pre>
+</div>
+</div>
 <div class="colist arabic">
 <table>
 <tr>
@@ -1670,6 +1716,17 @@ interface ProductClient {
     @Subject(value = "product", connection = "product-cluster") // <b class="conum">(1)</b>
     void send(byte[] data)
 }</code></pre>
+</div>
+</div>
+<div class="listingblock multi-language-sample">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-scala hljs" data-lang="scala">import io.micronaut.nats.annotation.{NatsClient, Subject}
+
+@NatsClient
+trait ProductClient:
+
+  @Subject(value = "product", connection = "product-cluster") // <b class="conum">(1)</b>
+  def send(data: Array[Byte]): Unit</code></pre>
 </div>
 </div>
 <div class="colist arabic">
@@ -1861,6 +1918,38 @@ interface ProductClient {
     @Subject("productHeader")
     void send(@MessageBody byte[] data, Headers headers) // <b class="conum">(5)</b>
 }</code></pre>
+</div>
+</div>
+<div class="listingblock multi-language-sample">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-scala hljs" data-lang="scala">import io.micronaut.messaging.annotation.{MessageBody, MessageHeader}
+import io.micronaut.nats.annotation.{NatsClient, Subject}
+import io.nats.client.impl.Headers
+import org.jspecify.annotations.Nullable
+
+@NatsClient
+@MessageHeader(name = "x-product-sealed", value = "true") // <b class="conum">(1)</b>
+@MessageHeader(name = "productSize", value = "large")
+trait ProductClient:
+
+  @Subject("product")
+  @MessageHeader(name = "x-product-count", value = "10") // <b class="conum">(2)</b>
+  @MessageHeader(name = "productSize", value = "small")
+  def send(data: Array[Byte]): Unit
+
+  @Subject("product")
+  def send(
+    @Nullable @MessageHeader productSize: String, // <b class="conum">(3)</b>
+    @MessageHeader("x-product-count") count: Long,
+    data: Array[Byte]
+  ): Unit
+
+  @Subject("products")
+  @MessageHeader(name = "x-product-count", value = "20")
+  def send(@MessageBody data: Array[Byte], @MessageHeader productSizes: java.util.List[String]): Unit // <b class="conum">(4)</b>
+
+  @Subject("productHeader")
+  def send(@MessageBody data: Array[Byte], headers: Headers): Unit // <b class="conum">(5)</b></code></pre>
 </div>
 </div>
 <div class="colist arabic">
@@ -2071,6 +2160,22 @@ class ProductListener {
 }</code></pre>
 </div>
 </div>
+<div class="listingblock multi-language-sample">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-scala hljs" data-lang="scala">import io.micronaut.nats.annotation.{NatsListener, Subject}
+
+import java.util.concurrent.CopyOnWriteArrayList
+
+@NatsListener
+class ProductListener:
+
+  val messageLengths = CopyOnWriteArrayList[Int]()
+
+  @Subject("product") // <b class="conum">(1)</b>
+  def receive(data: Array[Byte]): Unit =
+    messageLengths.add(data.length)</code></pre>
+</div>
+</div>
 <div class="colist arabic">
 <table>
 <tr>
@@ -2179,6 +2284,28 @@ class ProductListener {
 }</code></pre>
 </div>
 </div>
+<div class="listingblock multi-language-sample">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-scala hljs" data-lang="scala">import io.micronaut.nats.annotation.{NatsListener, Subject}
+
+import java.util.concurrent.CopyOnWriteArrayList
+
+@NatsListener
+class ProductListener:
+
+  val messages = CopyOnWriteArrayList[String]()
+
+  @Subject(value = "product", queue = "product-queue") // <b class="conum">(1)</b>
+  def receiveByQueue1(data: Array[Byte]): Unit =
+    messages.add(String(data))
+    println(s"Scala received ${data.length} bytes from Nats")
+
+  @Subject(value = "product", queue = "product-queue")
+  def receiveByQueue2(data: Array[Byte]): Unit =
+    messages.add(String(data))
+    println(s"Scala received ${data.length} bytes from Nats")</code></pre>
+</div>
+</div>
 <div class="colist arabic">
 <table>
 <tr>
@@ -2275,6 +2402,23 @@ class ProductListener {
         messageLengths &lt;&lt; new String(data)
     }
 }</code></pre>
+</div>
+</div>
+<div class="listingblock multi-language-sample">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-scala hljs" data-lang="scala">import io.micronaut.nats.annotation.{NatsListener, Subject}
+
+import java.util.concurrent.CopyOnWriteArrayList
+
+@NatsListener
+class ProductListener:
+
+  val messages = CopyOnWriteArrayList[String]()
+
+  @Subject(value = "product", connection = "product-cluster") // <b class="conum">(1)</b>
+  def receive(data: Array[Byte]): Unit =
+    messages.add(String(data))
+    println(s"Scala received ${data.length} bytes from Nats")</code></pre>
 </div>
 </div>
 <div class="colist arabic">
@@ -2471,6 +2615,45 @@ class ProductListener {
 }</code></pre>
 </div>
 </div>
+<div class="listingblock multi-language-sample">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-scala hljs" data-lang="scala">import io.micronaut.messaging.annotation.{MessageBody, MessageHeader}
+import io.micronaut.nats.annotation.{NatsListener, Subject}
+import io.nats.client.impl.Headers
+import org.jspecify.annotations.Nullable
+
+import java.util.concurrent.CopyOnWriteArrayList
+
+@NatsListener
+class ProductListener:
+
+  val messageProperties = CopyOnWriteArrayList[String]()
+
+  @Subject("product")
+  def receive(
+    data: Array[Byte],
+    @MessageHeader("x-product-sealed") isSealed: Boolean, // <b class="conum">(1)</b>
+    @MessageHeader("x-product-count") count: Long, // <b class="conum">(2)</b>
+    @Nullable @MessageHeader productSize: String // <b class="conum">(3)</b>
+  ): Unit =
+    messageProperties.add(s"$isSealed|$count|$productSize")
+
+  @Subject("products")
+  def receive(
+    @MessageBody data: Array[Byte],
+    @MessageHeader("x-product-sealed") isSealed: Boolean,
+    @MessageHeader("x-product-count") count: Long,
+    @MessageHeader productSizes: java.util.List[String] // <b class="conum">(4)</b>
+  ): Unit =
+    productSizes.forEach(productSize =&gt; messageProperties.add(s"$isSealed|$count|$productSize"))
+
+  @Subject("productHeader")
+  def receive(@MessageBody data: Array[Byte], headers: Headers): Unit = // <b class="conum">(5)</b>
+    messageProperties.add(
+      s"${headers.getFirst("x-product-sealed")}|${headers.getFirst("x-product-count")}|${headers.getFirst("productSize")}"
+    )</code></pre>
+</div>
+</div>
 <div class="colist arabic">
 <table>
 <tr>
@@ -2629,6 +2812,33 @@ class ProductListener {
 }</code></pre>
 </div>
 </div>
+<div class="listingblock multi-language-sample">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-scala hljs" data-lang="scala">import io.micronaut.nats.annotation.{NatsListener, Subject}
+import io.nats.client.impl.Headers
+import io.nats.client.{Connection, Message, Subscription}
+
+import java.util.concurrent.CopyOnWriteArrayList
+
+@NatsListener
+class ProductListener:
+
+  val messages = CopyOnWriteArrayList[String]()
+
+  @Subject("product")
+  def receive(
+    data: Array[Byte],
+    message: Message,
+    connection: Connection,
+    subscription: Subscription,
+    headers: Headers // <b class="conum">(1)</b>
+  ): Unit =
+    messages.add(
+      s"subject: [${message.getSubject}], maxPayload: [${connection.getMaxPayload}], " +
+        s"subscriptionSubject: [${subscription.getSubject}], x-productCount: [${headers.getFirst("x-product-count")}]"
+    )</code></pre>
+</div>
+</div>
 <div class="colist arabic">
 <table>
 <tr>
@@ -2696,7 +2906,7 @@ class ProductListener {
 <div class="sect3">
 <h4 id="_annotation_binding">Annotation Binding</h4>
 <div class="paragraph">
-<p>A custom annotation can be created to bind consumer arguments. A custom binder can then be created to use that annotation and the <a href="https://javadoc.io/doc/io.nats/jnats/latest/io/nats/client/Message.html">Message</a> to supply a value for the argument. The value may in fact come from anywhere, however for the purposes of this documentation, the replyTo in the message is used.</p>
+<p>A custom annotation can be created to bind consumer arguments. A custom binder can then be created to use that annotation and the <a href="https://javadoc.io/doc/io.nats/jnats/latest/io/nats/client/Message.html">Message</a> to supply a value for the argument. The value may in fact come from anywhere, however for the purposes of this documentation, the subscription ID of the message is used.</p>
 </div>
 <div class="listingblock multi-language-sample">
 <div class="content">
@@ -2754,6 +2964,18 @@ import java.lang.annotation.Target
 @Bindable // <b class="conum">(1)</b>
 @interface SID {
 }</code></pre>
+</div>
+</div>
+<div class="listingblock multi-language-sample">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-scala hljs" data-lang="scala">import io.micronaut.core.bind.annotation.Bindable
+
+import scala.annotation.StaticAnnotation
+
+@Bindable // <b class="conum">(1)</b>
+class SID extends StaticAnnotation, java.lang.annotation.Annotation:
+
+  override def annotationType(): Class[? &lt;: java.lang.annotation.Annotation] = classOf[SID]</code></pre>
 </div>
 </div>
 <div class="colist arabic">
@@ -2874,6 +3096,25 @@ class SIDAnnotationBinder implements NatsAnnotatedArgumentBinder&lt;SID&gt; { //
 }</code></pre>
 </div>
 </div>
+<div class="listingblock multi-language-sample">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-scala hljs" data-lang="scala">import io.micronaut.core.bind.ArgumentBinder.BindingResult
+import io.micronaut.core.convert.{ArgumentConversionContext, ConversionService}
+import io.micronaut.nats.bind.NatsAnnotatedArgumentBinder
+import io.nats.client.Message
+import jakarta.inject.Singleton
+
+@Singleton // <b class="conum">(1)</b>
+class SIDAnnotationBinder(conversionService: ConversionService) // <b class="conum">(3)</b>
+  extends NatsAnnotatedArgumentBinder[SID]: // <b class="conum">(2)</b>
+
+  override def getAnnotationType: Class[SID] = classOf[SID]
+
+  override def bind(context: ArgumentConversionContext[Object], source: Message): BindingResult[Object] =
+    val sid = source.getSID // <b class="conum">(4)</b>
+    () =&gt; conversionService.convert(sid, context) // <b class="conum">(5)</b></code></pre>
+</div>
+</div>
 <div class="colist arabic">
 <table>
 <tr>
@@ -2890,11 +3131,11 @@ class SIDAnnotationBinder implements NatsAnnotatedArgumentBinder&lt;SID&gt; { //
 </tr>
 <tr>
 <td><i class="conum" data-value="4"></i><b>4</b></td>
-<td>The replyTo is retrieved from the message state.</td>
+<td>The subscription ID is retrieved from the message state.</td>
 </tr>
 <tr>
 <td><i class="conum" data-value="5"></i><b>5</b></td>
-<td>The replyTo is converted to the argument type.</td>
+<td>The subscription ID is converted to the argument type.</td>
 </tr>
 </table>
 </div>
@@ -2974,6 +3215,22 @@ class ProductListener {
         messages &lt;&lt; sid
     }
 }</code></pre>
+</div>
+</div>
+<div class="listingblock multi-language-sample">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-scala hljs" data-lang="scala">import io.micronaut.nats.annotation.{NatsListener, Subject}
+
+import java.util.concurrent.CopyOnWriteArrayList
+
+@NatsListener
+class ProductListener:
+
+  val messages = CopyOnWriteArrayList[String]()
+
+  @Subject("product")
+  def receive(data: Array[Byte], @SID sid: String): Unit = // <b class="conum">(1)</b>
+    messages.add(sid)</code></pre>
 </div>
 </div>
 </div>
@@ -3065,6 +3322,15 @@ class ProductInfo {
         sealed
     }
 }</code></pre>
+</div>
+</div>
+<div class="listingblock multi-language-sample">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-scala hljs" data-lang="scala">case class ProductInfo(
+  size: Option[String], // <b class="conum">(1)</b>
+  count: Long, // <b class="conum">(2)</b>
+  isSealed: Boolean // <b class="conum">(3)</b>
+)</code></pre>
 </div>
 </div>
 <div class="colist arabic">
@@ -3299,6 +3565,44 @@ class ProductInfoTypeBinder implements NatsTypeArgumentBinder&lt;ProductInfo&gt;
 }</code></pre>
 </div>
 </div>
+<div class="listingblock multi-language-sample">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-scala hljs" data-lang="scala">import io.micronaut.core.`type`.Argument
+import io.micronaut.core.bind.ArgumentBinder.BindingResult
+import io.micronaut.core.convert.{ArgumentConversionContext, ConversionError, ConversionService}
+import io.micronaut.nats.bind.{NatsHeaderConvertibleValues, NatsTypeArgumentBinder}
+import io.nats.client.Message
+import jakarta.inject.Singleton
+
+import java.util.Optional
+import scala.jdk.OptionConverters.*
+
+@Singleton // <b class="conum">(1)</b>
+class ProductInfoTypeBinder(conversionService: ConversionService) // <b class="conum">(3)</b>
+  extends NatsTypeArgumentBinder[ProductInfo]: // <b class="conum">(2)</b>
+
+  override val argumentType: Argument[ProductInfo] = Argument.of(classOf[ProductInfo])
+
+  override def bind(context: ArgumentConversionContext[ProductInfo], source: Message): BindingResult[ProductInfo] =
+    Option(source.getHeaders) match // <b class="conum">(4)</b>
+      case None =&gt; BindingResult.empty()
+      case Some(rawHeaders) =&gt;
+        val headers = NatsHeaderConvertibleValues(rawHeaders, conversionService)
+        val size = headers.get("productSize", classOf[String]).toScala // <b class="conum">(5)</b>
+        val count = headers.get("x-product-count", classOf[Long]).toScala // <b class="conum">(6)</b>
+        val isSealed = headers.get("x-product-sealed", classOf[Boolean]).toScala // <b class="conum">(7)</b>
+
+        (count, isSealed) match
+          case (Some(count), Some(isSealed)) if headers.getConversionErrors.isEmpty =&gt;
+            () =&gt; Optional.of(ProductInfo(size, count, isSealed)) // <b class="conum">(8)</b>
+          case _ =&gt;
+            new BindingResult[ProductInfo]:
+              override def getValue: Optional[ProductInfo] = Optional.empty()
+
+              override def getConversionErrors: java.util.List[ConversionError] =
+                headers.getConversionErrors // <b class="conum">(9)</b></code></pre>
+</div>
+</div>
 <div class="colist arabic">
 <table>
 <tr>
@@ -3433,6 +3737,21 @@ interface ProductClient {
 }</code></pre>
 </div>
 </div>
+<div class="listingblock multi-language-sample">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-scala hljs" data-lang="scala">import io.micronaut.nats.annotation.{NatsClient, Subject}
+import org.reactivestreams.Publisher
+
+@NatsClient
+trait ProductClient:
+
+  @Subject("product")
+  def send(data: String): String // <b class="conum">(1)</b>
+
+  @Subject("product")
+  def sendReactive(data: String): Publisher[String] // <b class="conum">(2)</b></code></pre>
+</div>
+</div>
 <div class="colist arabic">
 <table>
 <tr>
@@ -3521,6 +3840,18 @@ class ProductListener {
         data.toUpperCase() // <b class="conum">(2)</b>
     }
 }</code></pre>
+</div>
+</div>
+<div class="listingblock multi-language-sample">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-scala hljs" data-lang="scala">import io.micronaut.nats.annotation.{NatsListener, Subject}
+
+@NatsListener
+class ProductListener:
+
+  @Subject("product")
+  def toUpperCase(data: String): String = // <b class="conum">(1)</b>
+    data.toUpperCase // <b class="conum">(2)</b></code></pre>
 </div>
 </div>
 <div class="colist arabic">
@@ -3790,6 +4121,43 @@ class ProductInfoSerDes implements NatsMessageSerDes&lt;ProductInfo&gt; { // <b 
         argument.type.isAssignableFrom(ProductInfo)
     }
 }</code></pre>
+</div>
+</div>
+<div class="listingblock multi-language-sample">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-scala hljs" data-lang="scala">import io.micronaut.core.`type`.Argument
+import io.micronaut.core.convert.ConversionService
+import io.micronaut.nats.serdes.NatsMessageSerDes
+import io.nats.client.Message
+import jakarta.inject.Singleton
+import org.jspecify.annotations.Nullable
+
+import java.nio.charset.StandardCharsets.UTF_8
+import scala.jdk.OptionConverters.*
+
+@Singleton // <b class="conum">(1)</b>
+class ProductInfoSerDes(conversionService: ConversionService) // <b class="conum">(3)</b>
+  extends NatsMessageSerDes[ProductInfo]: // <b class="conum">(2)</b>
+
+  override def deserialize(message: Message, argument: Argument[ProductInfo]): ProductInfo = // <b class="conum">(4)</b>
+    String(message.getData, UTF_8).split("\\|", -1) match
+      case Array(size, rawCount, rawSealed) =&gt;
+        val productInfo =
+          for
+            count &lt;- conversionService.convert(rawCount, classOf[Long]).toScala
+            isSealed &lt;- conversionService.convert(rawSealed, classOf[Boolean]).toScala
+          yield ProductInfo(Option(size).filter(_ != "null"), count, isSealed)
+        productInfo.orNull
+      case _ =&gt; null
+
+  override def serialize(@Nullable data: ProductInfo): Array[Byte] = // <b class="conum">(5)</b>
+    if data == null then null
+    else
+      require(!data.size.exists(size =&gt; size == "null" || size.contains("|")), "The format cannot represent this size")
+      s"${data.size.getOrElse("null")}|${data.count}|${data.isSealed}".getBytes(UTF_8)
+
+  override def supports(argument: Argument[ProductInfo]): Boolean = // <b class="conum">(6)</b>
+    argument.getType == classOf[ProductInfo]</code></pre>
 </div>
 </div>
 <div class="colist arabic">
@@ -5173,6 +5541,24 @@ interface ProductClient {
 }</code></pre>
 </div>
 </div>
+<div class="listingblock multi-language-sample">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-scala hljs" data-lang="scala">import io.micronaut.messaging.annotation.MessageBody
+import io.micronaut.nats.annotation.Subject
+import io.micronaut.nats.jetstream.annotation.JetStreamClient
+import io.nats.client.PublishOptions
+import io.nats.client.api.PublishAck
+
+@JetStreamClient
+trait ProductClient:
+
+  def send(
+    @Subject subject: String,
+    @MessageBody data: Array[Byte],
+    publishOptions: PublishOptions // <b class="conum">(1)</b>
+  ): PublishAck</code></pre>
+</div>
+</div>
 <div class="colist arabic">
 <table>
 <tr>
@@ -5287,6 +5673,22 @@ class ProductListener {
         messageLengths &lt;&lt; data
     }
 }</code></pre>
+</div>
+</div>
+<div class="listingblock multi-language-sample">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-scala hljs" data-lang="scala">import io.micronaut.nats.jetstream.annotation.{JetStreamListener, PushConsumer}
+
+import java.util.concurrent.CopyOnWriteArrayList
+
+@JetStreamListener // <b class="conum">(1)</b>
+class ProductListener:
+
+  val messages = CopyOnWriteArrayList[String]()
+
+  @PushConsumer(value = "myevents", subject = "myevents.&gt;", durable = "test") // <b class="conum">(2)</b>
+  def receive(data: Array[Byte]): Unit =
+    messages.add(String(data))</code></pre>
 </div>
 </div>
 <div class="colist arabic">
@@ -5473,6 +5875,33 @@ class PullConsumerHelper {
     }
 
 }</code></pre>
+</div>
+</div>
+<div class="listingblock multi-language-sample">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-scala hljs" data-lang="scala">import io.micronaut.nats.jetstream.PullConsumerRegistry
+import io.nats.client.api.ConsumerConfiguration
+import io.nats.client.{Message, PullSubscribeOptions}
+import jakarta.inject.Singleton
+
+import java.time.Duration
+import scala.jdk.CollectionConverters.*
+
+@Singleton
+class PullConsumerHelper(pullConsumerRegistry: PullConsumerRegistry): // <b class="conum">(1)</b>
+
+  def pullMessages(): Seq[Message] =
+    val pullSubscribeOptions = PullSubscribeOptions.builder()
+      .stream("events")
+      .configuration(ConsumerConfiguration.builder().ackWait(Duration.ofMillis(2500)).build())
+      .build()
+    val subscription = pullConsumerRegistry.newPullConsumer("events.&gt;", pullSubscribeOptions) // <b class="conum">(2)</b>
+
+    try
+      val messages = subscription.fetch(2, Duration.ofSeconds(2)).asScala.toSeq // <b class="conum">(3)</b>
+      messages.foreach(_.ack()) // <b class="conum">(4)</b>
+      messages
+    finally subscription.unsubscribe()</code></pre>
 </div>
 </div>
 <div class="colist arabic">
@@ -6124,6 +6553,22 @@ class KeyValueStoreHolder {
 }</code></pre>
 </div>
 </div>
+<div class="listingblock multi-language-sample">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-scala hljs" data-lang="scala">import io.micronaut.nats.jetstream.annotation.KeyValueStore
+import io.nats.client.KeyValue
+import jakarta.inject.Singleton
+
+@Singleton
+class KeyValueStoreHolder(@KeyValueStore("examplebucket") store: KeyValue): // <b class="conum">(1)</b>
+
+  def put(key: String, value: String): Unit =
+    store.put(key, value)
+
+  def get(key: String): Option[String] =
+    Option(store.get(key)).map(_.getValueAsString)</code></pre>
+</div>
+</div>
 <div class="colist arabic">
 <table>
 <tr>
@@ -6550,6 +6995,23 @@ class ObjectStoreHolder {
         store.put(key, value)
     }
 }</code></pre>
+</div>
+</div>
+<div class="listingblock multi-language-sample">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-scala hljs" data-lang="scala">import io.micronaut.nats.jetstream.annotation.ObjectStore
+import jakarta.inject.Singleton
+
+import java.io.{InputStream, OutputStream}
+
+@Singleton
+class ObjectStoreHolder(@ObjectStore("examplebucket") store: io.nats.client.ObjectStore): // <b class="conum">(1)</b>
+
+  def put(key: String, inputStream: InputStream): Unit =
+    store.put(key, inputStream)
+
+  def get(key: String, outputStream: OutputStream): Unit =
+    store.get(key, outputStream)</code></pre>
 </div>
 </div>
 <div class="colist arabic">
