@@ -8,7 +8,7 @@ The "client side" in this case starts by publishing a message. A consumer somewh
 
 snippet::io.micronaut.nats.docs.rpc.ProductClient[tags="imports,clazz", project-base="docs-examples/example"]
 
-[.lang-java.lang-kotlin.lang-groovy.lang-python]
+[.lang-java.lang-kotlin.lang-groovy.lang-scala.lang-python]
 --
 <1> The send method is blocking and will return when the response is received.
 <2> The sendReactive method returns a reactive type that will complete when the response is received. Reactive methods will be executed on the IO thread pool.

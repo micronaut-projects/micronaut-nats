@@ -1,0 +1,8 @@
+plugins {
+    id 'io.micronaut.build.internal.nats-examples'
+    id 'io.micronaut.build.internal.scala'
+}
+
+dependencies {
+    testImplementation(projects.testSuiteNatsUtils)
+}
