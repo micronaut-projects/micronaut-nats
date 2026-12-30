@@ -1,15 +1,33 @@
 This library comes with a health indicator for applications that are using the `management` module in Micronaut. See the link:https://docs.micronaut.io/latest/guide/index.html#healthEndpoint[Health Endpoint] documentation for more information about the endpoint itself.
 
-The information reported from the health indicator is under the `nats` key.
+The information reported from the health indicator is under the `nats` key. Every connection is reported under `connections`, and the status is `DOWN` if any of them is not connected. The `servers` at the top are those of the default connection.
 
 [configuration]
 ----
 "nats": {
-  "status": "UP",
+  "status": "DOWN",
   "details": {
-    "servers": ["nats://localhost:4222"]
+    "servers": ["nats://localhost:4222"],
+    "connections": {
+      "default": {
+        "status": "CONNECTED",
+        "servers": ["nats://localhost:4222"]
+      },
+      "product-cluster": {
+        "status": "DISCONNECTED",
+        "lastError": "java.io.IOException: Unable to connect to NATS servers: [nats://localhost:4223]"
+      }
+    }
   }
 }
 ----
+
+NOTE: The health check opens a configured connection that the application has not used yet.
+
+The details follow the `endpoints.health.details-visible` setting of the health endpoint: by default only authenticated users see them. Credentials in the server addresses are always masked.
+
+To also check JetStream, set `endpoints.health.nats.jetstream.enabled: true`. The health check then requests the account statistics of each connection with a `jetstream` configuration, and is `DOWN` if a request fails.
+
+include::{includedir}configurationProperties/io.micronaut.nats.health.NatsJetStreamHealthConfiguration.adoc[]
 
 TIP: To disable the NATS health indicator entirely, add `endpoints.health.nats.enabled: false`.
